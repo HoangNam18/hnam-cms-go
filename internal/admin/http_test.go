@@ -69,6 +69,23 @@ func TestEditorialPublicationRequiresPublisher(t *testing.T) {
 	send("POST", "/api/v1/articles/demo/publish", string(request), editor, 403)
 	send("POST", "/api/v1/articles/demo/publish", string(request), publisher, 204)
 	send("GET", "/articles/demo", "", nil, 200)
+
+	const remove = "/api/v1/articles/demo/unpublish"
+	send("POST", remove, string(request), nil, 401)
+	send("POST", remove, string(request), editor, 403)
+	send("GET", "/articles/demo", "", nil, 200)
+	send("POST", remove, string(request), publisher, 204)
+	send("POST", remove, string(request), publisher, 204)
+	send("POST", "/api/v1/articles/demo/publish", string(request), publisher, 409)
+	send("GET", "/articles/demo", "", nil, 404)
+	history = send("GET", "/api/v1/articles/demo", "", editor, 200)
+	var hidden content.History
+	if err := json.Unmarshal(history.Body.Bytes(), &hidden); err != nil {
+		t.Fatal(err)
+	}
+	if hidden.DraftRevisionID != draft.DraftRevisionID || hidden.LockVersion != draft.LockVersion+1 || hidden.PublishedRevisionID != nil {
+		t.Fatal("unpublishing should retain the draft and advance its lock exactly once")
+	}
 	send("POST", "/api/v1/auth/logout", "", publisher, 204)
 	send("GET", "/api/v1/auth/me", "", publisher, 401)
 }

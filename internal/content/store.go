@@ -35,6 +35,9 @@ var revisionSchema string
 //go:embed auth.sql
 var authSchema string
 
+//go:embed withdrawals.sql
+var withdrawalSchema string
+
 type ArticleSummary struct {
 	Slug        string
 	Title       string
@@ -106,7 +109,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, editorialSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 4:
+		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
+			return err
+		}
+	case 5:
 	default:
 		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
 	}
