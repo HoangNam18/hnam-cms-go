@@ -140,7 +140,6 @@ func TestPublicRoutesCacheHeadersAndHEAD(t *testing.T) {
 		{name: "index", path: "/"},
 		{name: "published details", path: "/articles/" + publishedSlug},
 	} {
-		var getContentLength int64
 		t.Run(route.name+" "+http.MethodGet, func(t *testing.T) {
 			response, body := realRequest(t, server, http.MethodGet, route.path)
 			if response.StatusCode != http.StatusOK {
@@ -158,27 +157,44 @@ func TestPublicRoutesCacheHeadersAndHEAD(t *testing.T) {
 			if len(body) == 0 {
 				t.Fatal("GET response body is empty")
 			}
-			getContentLength = response.ContentLength
 		})
 		t.Run(route.name+" "+http.MethodHead, func(t *testing.T) {
-			response, body := realRequest(t, server, http.MethodHead, route.path)
-			if response.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, body = %s", response.StatusCode, body)
+			getResponse, getBody := realRequest(t, server, http.MethodGet, route.path)
+			if getResponse.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", getResponse.StatusCode, getBody)
 			}
-			if got := response.Header.Get("Cache-Control"); got != cacheNoCache {
+			if got := getResponse.Header.Get("Cache-Control"); got != cacheNoCache {
 				t.Fatalf("Cache-Control = %q, want %q", got, cacheNoCache)
 			}
-			if got := response.Header.Get("Content-Type"); got != htmlContentType {
+			if got := getResponse.Header.Get("Content-Type"); got != htmlContentType {
 				t.Fatalf("Content-Type = %q, want %q", got, htmlContentType)
 			}
-			if got := response.Header.Get("X-Content-Type-Options"); got != nosniff {
+			if got := getResponse.Header.Get("X-Content-Type-Options"); got != nosniff {
 				t.Fatalf("X-Content-Type-Options = %q, want %q", got, nosniff)
 			}
-			if len(body) != 0 {
-				t.Fatalf("HEAD response body = %q, want empty", body)
+			if len(getBody) == 0 {
+				t.Fatal("GET response body is empty")
 			}
-			if response.ContentLength != getContentLength {
-				t.Fatalf("HEAD Content-Length = %d, want GET Content-Length %d", response.ContentLength, getContentLength)
+			getContentLength := getResponse.ContentLength
+
+			headResponse, headBody := realRequest(t, server, http.MethodHead, route.path)
+			if headResponse.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", headResponse.StatusCode, headBody)
+			}
+			if got := headResponse.Header.Get("Cache-Control"); got != cacheNoCache {
+				t.Fatalf("Cache-Control = %q, want %q", got, cacheNoCache)
+			}
+			if got := headResponse.Header.Get("Content-Type"); got != htmlContentType {
+				t.Fatalf("Content-Type = %q, want %q", got, htmlContentType)
+			}
+			if got := headResponse.Header.Get("X-Content-Type-Options"); got != nosniff {
+				t.Fatalf("X-Content-Type-Options = %q, want %q", got, nosniff)
+			}
+			if len(headBody) != 0 {
+				t.Fatalf("HEAD response body = %q, want empty", headBody)
+			}
+			if headResponse.ContentLength != getContentLength {
+				t.Fatalf("HEAD Content-Length = %d, want GET Content-Length %d", headResponse.ContentLength, getContentLength)
 			}
 		})
 	}
