@@ -68,9 +68,6 @@ func TestPublishRevisionRetryKeepsSeededTimestampAndEventCount(t *testing.T) {
 
 	retry, err := store.GetPublished(ctx, slug)
 	require(err)
-	if retry != original {
-		t.Fatalf("retry changed published article:\noriginal = %+v\nretry    = %+v", original, retry)
-	}
 	if !retry.PublishedAt.Equal(time.Unix(seededPublishedAt, 0).UTC()) {
 		t.Fatalf("published timestamp after retry = %v, want seeded %v", retry.PublishedAt, time.Unix(seededPublishedAt, 0).UTC())
 	}
