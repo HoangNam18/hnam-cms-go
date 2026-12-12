@@ -8,7 +8,10 @@ cms [-db path] {serve | draft | publish} [options]
 ```
 
 The database flag belongs before the subcommand. Subcommand options belong
-after the subcommand.
+after the subcommand. Builds that include editorial administration also accept
+`edit`, `revisions`, `publish -revision/-version`, `serve -origin` and `user`;
+the [editorial API guide](editorial-api.md) covers the browser origin and
+account commands.
 
 ## Settings
 
@@ -16,7 +19,7 @@ after the subcommand.
 
 - Flag: `-db path`
 - Default: `cms.db`
-- Applies to: `serve`, `draft`, `publish`
+- Applies to: all commands
 
 The path may be relative or absolute. Relative paths are resolved against the
 process working directory and converted to an absolute path before opening. The
@@ -32,7 +35,10 @@ directory for SQLite lock and journal files.
 
 The default binds to loopback only. For public traffic, keep this address behind
 a reverse proxy, or set an explicit address such as `0.0.0.0:8098` and restrict
-access at the network layer. The startup log reports the actual listen address.
+access at the network layer. When browser administration is used through a
+reverse proxy, set the browser origin as described in the
+[editorial API guide](editorial-api.md). The startup log reports the actual
+listen address.
 
 ### Draft options
 

@@ -2,6 +2,21 @@
 
 An early-stage, open-source CMS for self-hosted websites. The CLI creates drafts and publishes articles to a public site backed by SQLite.
 
+## Deployment settings
+
+The database flag belongs before the subcommand:
+
+- `-db path` (default `cms.db`): SQLite database file used by all commands.
+- `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
+- `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
+- `publish -slug value`: publish an existing draft.
+
+The process runs in the foreground, logs to standard error and shuts down
+gracefully on SIGINT or SIGTERM. For browser administration through a reverse
+proxy, the [editorial API guide](docs/editorial-api.md) documents the origin
+setting and account commands. See the [deployment settings reference](docs/deployment.md)
+for service expectations and examples that use a test database.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:
@@ -17,18 +32,5 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 ```
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
-
-## Deployment settings
-
-The database flag belongs before the subcommand:
-
-- `-db path` (default `cms.db`): SQLite database file used by all commands.
-- `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
-- `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
-- `publish -slug value`: publish an existing draft.
-
-The process runs in the foreground, logs to standard error and shuts down
-gracefully on SIGINT or SIGTERM. See the [deployment settings reference](docs/deployment.md)
-for service expectations and examples that use a test database.
 
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
