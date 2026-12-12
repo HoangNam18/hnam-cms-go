@@ -6,10 +6,15 @@
   <title>{{.Title}}</title>
   <style>
     :root { color-scheme: light; font: 17px/1.65 system-ui, sans-serif; color: #172c29; background: #f8f7f2; }
-    body { max-width: 44rem; margin: 0 auto; padding: clamp(1.25rem, 6vw, 4rem); }
+    body { position: relative; max-width: 44rem; margin: 0 auto; padding: clamp(1.25rem, 6vw, 4rem); }
     h1 { margin: 1.25rem 0; font: 700 clamp(2rem, 6vw, 3.25rem)/1.12 Georgia, serif; overflow-wrap: anywhere; }
+    h2 { margin: 0; font: inherit; overflow-wrap: anywhere; }
     a { color: #19594e; text-underline-offset: .18em; }
-    a:focus-visible { outline: 2px solid #19594e; outline-offset: 4px; }
+    a:focus, a:focus-visible { outline: 3px solid #19594e; outline-offset: 3px; }
+    .skip-link { position: absolute; top: -4rem; left: 1rem; z-index: 10; padding: .5rem .75rem; background: #f8f7f2; }
+    .skip-link:focus { top: 1rem; }
+    .article-link { display: block; }
+    @media (forced-colors: active) { a:focus, a:focus-visible { outline: 3px solid Highlight; } }
     header, li { border-bottom: 1px solid #cacfc5; padding: .8rem 0; }
     ul { padding: 0; list-style: none; }
     time { display: block; font-size: .88rem; color: #4d605b; }
@@ -17,8 +22,9 @@
   </style>
 </head>
 <body>
-  {{if .Article}}<header><a href="/">Tất cả bài viết</a></header>{{end}}
-  <main>
+  <a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
+  {{if .Article}}<header><nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav></header>{{end}}
+  <main id="main" tabindex="-1">
     {{with .Article}}
     <article>
       <h1>{{.Title}}</h1>
@@ -31,7 +37,7 @@
     <ul>
       {{range .Articles}}
       <li>
-        <a href="/articles/{{.Slug}}">{{.Title}}</a>
+        <h2><a class="article-link" href="/articles/{{.Slug}}">{{.Title}}</a></h2>
         <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
       </li>
       {{end}}
