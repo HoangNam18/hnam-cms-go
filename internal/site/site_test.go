@@ -73,7 +73,97 @@ func TestPublishingAcrossConnectionsAndRestart(t *testing.T) {
 }
 
 func get(handler http.Handler, path string) *httptest.ResponseRecorder {
+	return request(handler, http.MethodGet, path)
+}
+
+func request(handler http.Handler, method, path string) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+	handler.ServeHTTP(response, httptest.NewRequest(method, path, nil))
 	return response
+}
+
+func TestPublicRoutesCacheHeadersAndHEAD(t *testing.T) {
+	ctx := t.Context()
+	store, err := content.Open(ctx, filepath.Join(t.TempDir(), "cms.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	const (
+		publishedSlug  = "bai-viet-da-xuat-ban"
+		publishedTitle = "Bài viết đã xuất bản"
+		draftSlug      = "bai-viet-nhap"
+	)
+	if err := store.CreateDraft(ctx, publishedSlug, publishedTitle, "Nội dung đã xuất bản."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Publish(ctx, publishedSlug); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateDraft(ctx, draftSlug, "Bài viết nháp", "Nội dung nháp."); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := site.New(store)
+
+	const (
+		htmlContentType = "text/html; charset=utf-8"
+		cacheNoCache    = "no-cache"
+		cacheNoStore    = "no-store"
+		nosniff         = "nosniff"
+	)
+
+	methods := []string{http.MethodGet, http.MethodHead}
+
+	for _, route := range []struct {
+		name string
+		path string
+	}{
+		{name: "index", path: "/"},
+		{name: "published details", path: "/articles/" + publishedSlug},
+	} {
+		for _, method := range methods {
+			t.Run(route.name+" "+method, func(t *testing.T) {
+				response := request(handler, method, route.path)
+				if response.Code != http.StatusOK {
+					t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+				}
+				if got := response.Header().Get("Cache-Control"); got != cacheNoCache {
+					t.Fatalf("Cache-Control = %q, want %q", got, cacheNoCache)
+				}
+				if got := response.Header().Get("Content-Type"); got != htmlContentType {
+					t.Fatalf("Content-Type = %q, want %q", got, htmlContentType)
+				}
+				if got := response.Header().Get("X-Content-Type-Options"); got != nosniff {
+					t.Fatalf("X-Content-Type-Options = %q, want %q", got, nosniff)
+				}
+				if method == http.MethodHead {
+					if response.Body.Len() != 0 {
+						t.Fatalf("HEAD response body = %q, want empty", response.Body.String())
+					}
+				} else if response.Body.Len() == 0 {
+					t.Fatal("GET response body is empty")
+				}
+			})
+		}
+	}
+
+	for _, method := range methods {
+		t.Run("draft details "+method, func(t *testing.T) {
+			response := request(handler, method, "/articles/"+draftSlug)
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusNotFound)
+			}
+			if got := response.Header().Get("Cache-Control"); got != cacheNoStore {
+				t.Fatalf("Cache-Control = %q, want %q", got, cacheNoStore)
+			}
+			if method == http.MethodHead && response.Body.Len() != 0 {
+				t.Fatalf("HEAD response body = %q, want empty", response.Body.String())
+			}
+			if method == http.MethodGet && response.Body.Len() == 0 {
+				t.Fatal("GET response body is empty")
+			}
+		})
+	}
 }
