@@ -56,8 +56,10 @@ func TestCreateDraftSlugValidation(t *testing.T) {
 				t.Fatalf("second CreateDraft(%q) error = %v, want ErrDuplicate", test.slug, err)
 			}
 
-			// Reading the first draft back confirms the original data
-			// was preserved (drafts are only readable once published).
+			// Reading the article back through the public view confirms
+			// the original data was preserved (authorized editors can
+			// also read drafts, but the public view only exposes
+			// published articles).
 			if err := store.Publish(ctx, test.slug); err != nil {
 				t.Fatalf("Publish(%q) error = %v", test.slug, err)
 			}
