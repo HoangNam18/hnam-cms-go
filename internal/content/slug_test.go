@@ -51,9 +51,23 @@ func TestCreateDraftSlugValidation(t *testing.T) {
 				return
 			}
 
-			// A stored draft must not be rejected again as a duplicate.
-			if err := store.CreateDraft(ctx, test.slug, title, body); !errors.Is(err, content.ErrDuplicate) {
+			// A second CreateDraft with the same slug must return ErrDuplicate.
+			if err := store.CreateDraft(ctx, test.slug, "Tieu de khac", "Noi dung khac."); !errors.Is(err, content.ErrDuplicate) {
 				t.Fatalf("second CreateDraft(%q) error = %v, want ErrDuplicate", test.slug, err)
+			}
+
+			// Reading the first draft back confirms the original data
+			// was preserved (drafts are only readable once published).
+			if err := store.Publish(ctx, test.slug); err != nil {
+				t.Fatalf("Publish(%q) error = %v", test.slug, err)
+			}
+			article, err := store.GetPublished(ctx, test.slug)
+			if err != nil {
+				t.Fatalf("GetPublished(%q) error = %v", test.slug, err)
+			}
+			if article.Slug != test.slug || article.Title != title || article.Body != body {
+				t.Fatalf("GetPublished(%q) = {Slug:%q Title:%q Body:%q}, want original {Slug:%q Title:%q Body:%q}",
+					test.slug, article.Slug, article.Title, article.Body, test.slug, title, body)
 			}
 		})
 	}
