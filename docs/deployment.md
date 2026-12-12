@@ -73,6 +73,12 @@ go run ./cmd/cms -db "$test_db" publish -slug hello
 go run ./cmd/cms -db "$test_db" serve -addr 127.0.0.1:8098
 ```
 
+Use this exact `cms-test.db` file as the source when backing up or restoring
+a demo/test database (including any `cms-test.db-wal`, `cms-test.db-shm` or
+`cms-test.db-journal` sidecars). Do not substitute the default `cms.db`:
+that file was never written by these examples, so a restored copy taken from
+it would be empty and previously published articles would return 404.
+
 ## Process and service expectations
 
 - The process runs in the foreground and writes logs to standard error.

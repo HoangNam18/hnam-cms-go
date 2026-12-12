@@ -33,4 +33,11 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
+The demo database is `$demo_dir/cms-test.db` throughout — not the default
+`cms.db`. A backup or restore that continues from this Quick start must copy
+that exact source file (`cms-test.db`, plus any `cms-test.db-wal`,
+`cms-test.db-shm` or `cms-test.db-journal` sidecars) and serve the restored
+copy from it; copying a non-existent or empty `cms.db` instead would start
+an empty database and `/articles/hello` would return 404.
+
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
