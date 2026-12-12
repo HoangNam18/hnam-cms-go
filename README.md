@@ -18,4 +18,6 @@ go run ./cmd/cms -db "$demo_dir/cms.db" serve
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
+For flags, output, and exit statuses, see the [CLI reference](docs/cli.md).
+
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
