@@ -19,7 +19,7 @@ go version
 go env GOOS GOARCH
 go mod verify
 mkdir -p "$work/artifacts"
-go build -mod=readonly -trimpath -buildvcs=true \
+go build -mod=readonly -buildvcs=true \
   -o "$work/artifacts/cms" ./cmd/cms
 go version -m "$work/artifacts/cms"
 ```
