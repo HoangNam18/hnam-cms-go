@@ -112,43 +112,69 @@ func TestKeyboardAccessiblePublicPages(t *testing.T) {
 	}
 	article := articleResponse.Body.String()
 
-	assertBefore := func(body, first, second string) {
-		t.Helper()
-		firstIndex, secondIndex := strings.Index(body, first), strings.Index(body, second)
-		if firstIndex < 0 || secondIndex < 0 || firstIndex >= secondIndex {
-			t.Errorf("expected %q before %q in:\n%s", first, second, body)
+	// Check landmarks and their targets semantically (attribute values and
+	// document order), not exact class/CSS-rule strings, so restyling the
+	// pages does not break this test.
+	attr := func(tag, name string) string {
+		m := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\s*=\s*"([^"]*)"`).FindStringSubmatch(tag)
+		if m == nil {
+			return ""
 		}
+		return m[1]
 	}
+	mainPattern := regexp.MustCompile(`(?is)<main\b[^>]*>`)
+	anchorPattern := regexp.MustCompile(`(?is)<a\b[^>]*>`)
+	h1Pattern := regexp.MustCompile(`(?is)<h1\b[^>]*>`)
+	h2Pattern := regexp.MustCompile(`(?is)<h2\b[^>]*>`)
+	tabIndexPattern := regexp.MustCompile(`(?i)tabindex\s*=\s*"([^"]*)"`)
+	// A visible focus indicator, whatever its exact values.
+	focusOutlinePattern := regexp.MustCompile(`(?is):focus[^{]*\{[^}]*\boutline\s*:`)
 
-	const (
-		skipLink = `<a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>`
-		mainTag  = `<main id="main" tabindex="-1">`
-		backNav  = `<nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav>`
-	)
-	anchorPattern := regexp.MustCompile(`<a [^>]*>`)
-	tabIndexPattern := regexp.MustCompile(`tabindex="([^"]*)"`)
 	for name, body := range map[string]string{"index": index, "article": article} {
-		if count := strings.Count(body, "<h1>"); count != 1 {
+		if count := len(h1Pattern.FindAllStringIndex(body, -1)); count != 1 {
 			t.Errorf("%s: <h1> count = %d, want 1", name, count)
 		}
-		for _, expected := range []string{
-			`<html lang="vi">`,
-			`<meta name="viewport" content="width=device-width, initial-scale=1">`,
-			`padding: clamp(1.25rem, 6vw, 4rem)`,
-			`a:focus, a:focus-visible { outline: 3px solid #19594e; outline-offset: 3px; }`,
-			`.skip-link:focus { top: 1rem; }`,
-			`.article-link { display: block; }`,
-			`@media (forced-colors: active)`,
-			mainTag,
-		} {
-			if !strings.Contains(body, expected) {
-				t.Errorf("%s: missing %q in:\n%s", name, expected, body)
-			}
+		if htmlTag := regexp.MustCompile(`(?is)<html\b[^>]*>`).FindString(body); attr(htmlTag, "lang") != "vi" {
+			t.Errorf("%s: <html> lang = %q, want %q", name, attr(htmlTag, "lang"), "vi")
 		}
-		assertBefore(body, skipLink, mainTag)
-		for _, anchor := range anchorPattern.FindAllString(body, -1) {
-			if !strings.Contains(anchor, "href=") {
-				t.Errorf("%s: anchor without href is not keyboard focusable: %s", name, anchor)
+		if !regexp.MustCompile(`(?is)<meta\b[^>]*\bname\s*=\s*"viewport"`).MatchString(body) {
+			t.Errorf("%s: missing viewport meta", name)
+		}
+		if style := regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)</style>`).FindStringSubmatch(body); style == nil || !focusOutlinePattern.MatchString(style[1]) {
+			t.Errorf("%s: stylesheet has no :focus rule declaring an outline", name)
+		}
+
+		mainLocs := mainPattern.FindAllStringIndex(body, -1)
+		if len(mainLocs) != 1 {
+			t.Errorf("%s: <main> count = %d, want 1", name, len(mainLocs))
+			continue
+		}
+		mainTag := body[mainLocs[0][0]:mainLocs[0][1]]
+		mainID := attr(mainTag, "id")
+		if mainID == "" {
+			t.Errorf("%s: <main> has no id for the skip link to target", name)
+		} else if count := strings.Count(body, `id="`+mainID+`"`); count != 1 {
+			t.Errorf("%s: id %q occurs %d times, want 1", name, mainID, count)
+		}
+		if got := attr(mainTag, "tabindex"); got != "-1" {
+			t.Errorf("%s: <main> tabindex = %q, want -1 so it can receive skip-link focus", name, got)
+		}
+
+		anchorLocs := anchorPattern.FindAllStringIndex(body, -1)
+		if len(anchorLocs) == 0 {
+			t.Errorf("%s: no anchors found", name)
+			continue
+		}
+		firstAnchor := body[anchorLocs[0][0]:anchorLocs[0][1]]
+		if href := attr(firstAnchor, "href"); href != "#"+mainID {
+			t.Errorf("%s: first link href = %q, want skip link to #%s", name, href, mainID)
+		}
+		if anchorLocs[0][0] >= mainLocs[0][0] {
+			t.Errorf("%s: skip link must precede <main>", name)
+		}
+		for _, loc := range anchorLocs {
+			if href := attr(body[loc[0]:loc[1]], "href"); href == "" {
+				t.Errorf("%s: anchor without href is not keyboard focusable: %s", name, body[loc[0]:loc[1]])
 			}
 		}
 		tabIndexes := tabIndexPattern.FindAllStringSubmatch(body, -1)
@@ -157,35 +183,39 @@ func TestKeyboardAccessiblePublicPages(t *testing.T) {
 		}
 	}
 
-	if count := strings.Count(index, "<h2>"); count != len(published) {
+	if count := len(h2Pattern.FindAllStringIndex(index, -1)); count != len(published) {
 		t.Errorf("index: <h2> count = %d, want %d", count, len(published))
 	}
-	assertBefore(index, "<h1>Bài viết</h1>", "<h2>")
-	assertBefore(index, skipLink, mainTag)
+	h1Loc := h1Pattern.FindStringIndex(index)
+	mainLoc := mainPattern.FindStringIndex(index)
 	previous := -1
 	for _, summary := range published {
-		link := `<h2><a class="article-link" href="/articles/` + summary.Slug + `">`
-		position := strings.Index(index, link)
-		if position < 0 {
-			t.Errorf("index: missing article heading link %q in:\n%s", link, index)
+		pattern := `(?is)<h2\b[^>]*>\s*<a\b[^>]*\bhref\s*=\s*"/articles/` + regexp.QuoteMeta(summary.Slug) + `"[^>]*>`
+		loc := regexp.MustCompile(pattern).FindStringIndex(index)
+		if loc == nil {
+			t.Errorf("index: missing article heading link for %q in:\n%s", summary.Slug, index)
 			continue
 		}
-		if position <= previous {
-			t.Errorf("index: article link %q out of DOM order", summary.Slug)
+		if loc[0] <= previous || (h1Loc != nil && loc[0] < h1Loc[1]) || (mainLoc != nil && loc[0] < mainLoc[0]) {
+			t.Errorf("index: article link %q out of order (want after the <h1>, inside <main>, in published order)", summary.Slug)
 		}
-		previous = position
+		previous = loc[0]
 	}
 
-	if count := strings.Count(article, "<h2>"); count != 0 {
+	if count := len(h2Pattern.FindAllStringIndex(article, -1)); count != 0 {
 		t.Errorf("article: <h2> count = %d, want 0", count)
 	}
-	if !strings.Contains(article, backNav) {
-		t.Errorf("article: missing labelled back navigation in:\n%s", article)
+	navPattern := regexp.MustCompile(`(?is)<nav\b[^>]*\baria-label\s*=\s*"[^"]+"[^>]*>\s*<a\b[^>]*\bhref\s*=\s*"/"[^>]*>`)
+	if navLoc := navPattern.FindStringIndex(article); navLoc == nil {
+		t.Errorf("article: missing labelled back navigation landmark in:\n%s", article)
+	} else if articleMainLoc := mainPattern.FindStringIndex(article); articleMainLoc == nil || navLoc[0] >= articleMainLoc[0] {
+		t.Errorf("article: back navigation must precede <main>")
+	} else if firstAnchorLoc := anchorPattern.FindStringIndex(article); firstAnchorLoc == nil || firstAnchorLoc[0] >= navLoc[0] {
+		t.Errorf("article: skip link must precede the back navigation")
 	}
-	assertBefore(article, skipLink, backNav)
-	assertBefore(article, backNav, mainTag)
-	if expected := "<h1>" + published[0].Title + "</h1>"; !strings.Contains(article, expected) {
-		t.Errorf("article: missing %q in:\n%s", expected, article)
+	titlePattern := regexp.MustCompile(`(?is)<h1\b[^>]*>` + regexp.QuoteMeta(published[0].Title) + `</h1>`)
+	if !titlePattern.MatchString(article) {
+		t.Errorf("article: <h1> does not contain %q in:\n%s", published[0].Title, article)
 	}
 }
 
