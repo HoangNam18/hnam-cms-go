@@ -2,6 +2,9 @@
 
 An early-stage, open-source CMS for self-hosted websites. The CLI creates drafts and publishes articles to a public site backed by SQLite.
 
+For a readiness probe, request `GET /healthz`. It returns `200` with
+`ready` when SQLite is readable or `503` with `not ready` otherwise.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:

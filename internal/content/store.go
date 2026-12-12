@@ -128,6 +128,16 @@ func (s *Store) Publish(ctx context.Context, slug string) error {
 	return err
 }
 
+// CheckReady verifies that the article table is readable. An empty store is ready.
+func (s *Store) CheckReady(ctx context.Context) error {
+	var one int
+	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM articles LIMIT 1").Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
 func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT slug, title, published_at FROM articles
