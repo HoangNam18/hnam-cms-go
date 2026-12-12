@@ -18,16 +18,17 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
-## Edit a draft without changing the public article
+## Deployment settings
 
-The local `revisions -slug hello` command returns the current `lock_version`, the draft and published revision IDs, and the saved revisions. Pass that lock version to `edit -slug hello -title 'Updated title' -file article.txt -version VERSION`. Saving creates a new draft revision. Use `revisions` again to review it and then `publish -slug hello -revision ID -version VERSION` to publish that exact draft.
+The database flag belongs before the subcommand:
 
-The CLI also accepts `publish -slug hello` to publish the current draft. Use the explicit ID and version when a review must apply to a specific revision. Repeating the same successful publication keeps its original timestamp and event record.
+- `-db path` (default `cms.db`): SQLite database file used by all commands.
+- `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
+- `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
+- `publish -slug value`: publish an existing draft.
 
-## Upgrade a SQLite v1 database
-
-Stop the CMS and any other writers, then make a consistent SQLite backup. Start the upgraded binary using a copy first. The first command that opens the database migrates it to v2 in one transaction. Check the public site and local revision history on the copy before using it as the active database. To go back to an older binary, stop the upgraded process and restore the pre-upgrade backup.
+The process runs in the foreground, logs to standard error and shuts down
+gracefully on SIGINT or SIGTERM. See the [deployment settings reference](docs/deployment.md)
+for service expectations and examples that use a test database.
 
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
-
-For a consistent SQLite backup before an upgrade or a rollback, see [Backup and restore](docs/backup-restore.md).
