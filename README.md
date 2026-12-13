@@ -10,12 +10,14 @@ Install Go 1.26 or later. From the repository root:
 demo_dir=$(mktemp -d)
 printf 'Hello from HNAM CMS.\n' > "$demo_dir/article.txt"
 
-go run ./cmd/cms -db "$demo_dir/cms.db" draft \
+go run ./cmd/cms -db "$demo_dir/cms-test.db" draft \
   -slug hello -title 'Hello' -file "$demo_dir/article.txt"
-go run ./cmd/cms -db "$demo_dir/cms.db" publish -slug hello
-go run ./cmd/cms -db "$demo_dir/cms.db" serve
+go run ./cmd/cms -db "$demo_dir/cms-test.db" publish -slug hello
+go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 ```
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
+
+For a consistent SQLite backup before an upgrade or a rollback, see [Backup and restore](docs/backup-restore.md).
