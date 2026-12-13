@@ -31,3 +31,7 @@ Stop the CMS and any other writers, then make a consistent SQLite backup. Start 
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
 
 For a consistent SQLite backup before an upgrade or a rollback, see [Backup and restore](docs/backup-restore.md).
+
+## Preview a WordPress export
+
+Run `go run ./cmd/cms preview-wxr export.xml` on a small WXR export. The JSON report lists candidate posts, unsupported items (other post types or invalid CMS slugs) and later posts that repeat a proposed slug. The preview only compares entries in the file. It never opens the SQLite database.

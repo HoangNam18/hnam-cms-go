@@ -32,7 +32,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "đường dẫn tệp SQLite")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish} [tùy chọn]")
+		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish | preview-wxr} [tùy chọn]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -46,6 +46,20 @@ func run(ctx context.Context, args []string) error {
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
+	case "preview-wxr":
+		if root.NArg() != 2 {
+			return errors.New("cách dùng: cms preview-wxr export.xml")
+		}
+		file, err := os.Open(root.Arg(1))
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		report, err := content.PreviewWXR(file)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "địa chỉ HTTP")
 		action = func(store *content.Store) error { return serve(ctx, *addr, site.New(store)) }
