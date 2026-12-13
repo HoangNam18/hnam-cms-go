@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,7 +32,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "đường dẫn tệp SQLite")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | publish} [tùy chọn]")
+		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish} [tùy chọn]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -65,12 +66,51 @@ func run(ctx context.Context, args []string) error {
 		}
 	case "publish":
 		slug := options.String("slug", "", "đường dẫn bài viết")
+		revision := options.Int64("revision", 0, "ID revision đã kiểm tra")
+		version := options.Int64("version", 0, "phiên bản bản nháp đã kiểm tra")
 		action = func(store *content.Store) error {
-			if err := store.Publish(ctx, *slug); err != nil {
+			explicit := false
+			options.Visit(func(setting *flag.Flag) {
+				explicit = explicit || setting.Name == "revision" || setting.Name == "version"
+			})
+			var err error
+			switch {
+			case !explicit:
+				err = store.Publish(ctx, *slug)
+			case *revision > 0 && *version > 0:
+				err = store.PublishRevision(ctx, *slug, content.Publication{RevisionID: *revision, LockVersion: *version})
+			default:
+				return errors.New("cần cung cấp cả -revision và -version với số dương")
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Printf("Bài viết đã xuất bản tại /articles/%s\n", *slug)
 			return nil
+		}
+	case "edit":
+		slug := options.String("slug", "", "đường dẫn bài viết")
+		title := options.String("title", "", "tiêu đề bài viết")
+		file := options.String("file", "", "tệp nội dung UTF-8")
+		version := options.Int64("version", 0, "phiên bản bản nháp đang chỉnh sửa")
+		action = func(store *content.Store) error {
+			if *version < 1 {
+				return errors.New("cần cung cấp -version với số dương")
+			}
+			body, err := readBody(*file)
+			if err != nil {
+				return err
+			}
+			return store.SaveDraft(ctx, *slug, *title, body, *version)
+		}
+	case "revisions":
+		slug := options.String("slug", "", "đường dẫn bài viết")
+		action = func(store *content.Store) error {
+			history, err := store.GetHistory(ctx, *slug)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(history)
 		}
 	default:
 		return fmt.Errorf("lệnh không hợp lệ %q", command)
