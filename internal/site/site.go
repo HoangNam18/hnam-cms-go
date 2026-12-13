@@ -61,6 +61,6 @@ func render(w http.ResponseWriter, data pageData) {
 }
 
 func serverError(w http.ResponseWriter, err error) {
-	log.Printf("phục vụ trang: %v", err)
+	log.Printf("serve page: %v", err)
 	http.Error(w, "Không thể tải trang.", http.StatusInternalServerError)
 }

@@ -51,15 +51,15 @@ func TestDraftAndPublishAcrossProcesses(t *testing.T) {
 	}
 	out, err := run("draft", "-slug", slug, "-title", title)
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 || !strings.Contains(out, "lệnh draft cần -file") {
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 || !strings.Contains(out, "-file is required") {
 		t.Fatalf("draft without -file: output=%q, error=%v; want a nonzero exit and the missing-file message", out, err)
 	}
 	out, err = run("draft", "-slug", slug, "-title", title, "-file", article)
-	if err != nil || strings.TrimSpace(out) != "Đã lưu bản nháp "+slug {
+	if err != nil || strings.TrimSpace(out) != "Saved draft "+slug {
 		t.Fatalf("draft: output=%q, error=%v", out, err)
 	}
 	out, err = run("publish", "-slug", slug)
-	if err != nil || strings.TrimSpace(out) != "Bài viết đã xuất bản tại /articles/"+slug {
+	if err != nil || strings.TrimSpace(out) != "Published article at /articles/"+slug {
 		t.Fatalf("publish: output=%q, error=%v", out, err)
 	}
 

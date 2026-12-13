@@ -19,9 +19,9 @@ import (
 const MaxBodyBytes = 1 << 20
 
 var (
-	ErrNotFound  = errors.New("không tìm thấy bài viết")
-	ErrDuplicate = errors.New("slug đã được sử dụng")
-	ErrConflict  = errors.New("revision hoặc phiên bản bài đã thay đổi")
+	ErrNotFound  = errors.New("article not found")
+	ErrDuplicate = errors.New("slug already in use")
+	ErrConflict  = errors.New("article revision or version has changed")
 	slugPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
@@ -48,7 +48,7 @@ type Store struct {
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	if path == "" {
-		return nil, errors.New("cần đường dẫn tệp SQLite")
+		return nil, errors.New("SQLite database path is required")
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -62,7 +62,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	if err := migrate(ctx, db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("mở cơ sở dữ liệu: %w", err)
+		return nil, fmt.Errorf("open SQLite database: %w", err)
 	}
 	return &Store{db: db}, nil
 }
@@ -91,7 +91,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 	case 2:
 	default:
-		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
+		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
 	return tx.Commit()
 }
@@ -102,7 +102,7 @@ func (s *Store) Close() error {
 
 func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error {
 	if len(slug) > 120 || !slugPattern.MatchString(slug) {
-		return errors.New("slug cần từ 1 đến 120 ký tự gồm chữ thường ASCII, số và dấu gạch ngang giữa các từ")
+		return errors.New("slug must be 1 to 120 characters using lowercase ASCII letters, digits, and single hyphens between words")
 	}
 	title, err := validateText(title, body)
 	if err != nil {
@@ -137,10 +137,10 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 func validateText(title, body string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
-		return "", errors.New("tiêu đề cần từ 1 đến 200 ký tự UTF-8")
+		return "", errors.New("title must contain 1 to 200 UTF-8 characters")
 	}
 	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
-		return "", errors.New("nội dung cần là văn bản UTF-8 từ 1 byte đến 1 MiB")
+		return "", errors.New("body must be UTF-8 text between 1 byte and 1 MiB")
 	}
 	return title, nil
 }

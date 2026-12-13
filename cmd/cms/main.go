@@ -30,9 +30,9 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
-	dbPath := root.String("db", "cms.db", "đường dẫn tệp SQLite")
+	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish} [tùy chọn]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -47,12 +47,12 @@ func run(ctx context.Context, args []string) error {
 	var action func(*content.Store) error
 	switch command {
 	case "serve":
-		addr := options.String("addr", "127.0.0.1:8098", "địa chỉ HTTP")
+		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		action = func(store *content.Store) error { return serve(ctx, *addr, site.New(store)) }
 	case "draft":
-		slug := options.String("slug", "", "đường dẫn bài viết")
-		title := options.String("title", "", "tiêu đề bài viết")
-		file := options.String("file", "", "tệp nội dung UTF-8")
+		slug := options.String("slug", "", "article slug")
+		title := options.String("title", "", "article title")
+		file := options.String("file", "", "UTF-8 content file")
 		action = func(store *content.Store) error {
 			body, err := readBody(*file)
 			if err != nil {
@@ -61,13 +61,13 @@ func run(ctx context.Context, args []string) error {
 			if err := store.CreateDraft(ctx, *slug, *title, body); err != nil {
 				return err
 			}
-			fmt.Printf("Đã lưu bản nháp %s\n", *slug)
+			fmt.Printf("Saved draft %s\n", *slug)
 			return nil
 		}
 	case "publish":
-		slug := options.String("slug", "", "đường dẫn bài viết")
-		revision := options.Int64("revision", 0, "ID revision đã kiểm tra")
-		version := options.Int64("version", 0, "phiên bản bản nháp đã kiểm tra")
+		slug := options.String("slug", "", "article slug")
+		revision := options.Int64("revision", 0, "reviewed revision ID")
+		version := options.Int64("version", 0, "reviewed draft version")
 		action = func(store *content.Store) error {
 			explicit := false
 			options.Visit(func(setting *flag.Flag) {
@@ -80,22 +80,22 @@ func run(ctx context.Context, args []string) error {
 			case *revision > 0 && *version > 0:
 				err = store.PublishRevision(ctx, *slug, content.Publication{RevisionID: *revision, LockVersion: *version})
 			default:
-				return errors.New("cần cung cấp cả -revision và -version với số dương")
+				return errors.New("-revision and -version must both be positive")
 			}
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Bài viết đã xuất bản tại /articles/%s\n", *slug)
+			fmt.Printf("Published article at /articles/%s\n", *slug)
 			return nil
 		}
 	case "edit":
-		slug := options.String("slug", "", "đường dẫn bài viết")
-		title := options.String("title", "", "tiêu đề bài viết")
-		file := options.String("file", "", "tệp nội dung UTF-8")
-		version := options.Int64("version", 0, "phiên bản bản nháp đang chỉnh sửa")
+		slug := options.String("slug", "", "article slug")
+		title := options.String("title", "", "article title")
+		file := options.String("file", "", "UTF-8 content file")
+		version := options.Int64("version", 0, "version of the draft being edited")
 		action = func(store *content.Store) error {
 			if *version < 1 {
-				return errors.New("cần cung cấp -version với số dương")
+				return errors.New("-version must be positive")
 			}
 			body, err := readBody(*file)
 			if err != nil {
@@ -104,7 +104,7 @@ func run(ctx context.Context, args []string) error {
 			return store.SaveDraft(ctx, *slug, *title, body, *version)
 		}
 	case "revisions":
-		slug := options.String("slug", "", "đường dẫn bài viết")
+		slug := options.String("slug", "", "article slug")
 		action = func(store *content.Store) error {
 			history, err := store.GetHistory(ctx, *slug)
 			if err != nil {
@@ -113,13 +113,13 @@ func run(ctx context.Context, args []string) error {
 			return json.NewEncoder(os.Stdout).Encode(history)
 		}
 	default:
-		return fmt.Errorf("lệnh không hợp lệ %q", command)
+		return fmt.Errorf("unknown command %q", command)
 	}
 	if err := options.Parse(root.Args()[1:]); err != nil {
 		return err
 	}
 	if options.NArg() > 0 {
-		return fmt.Errorf("tham số vị trí không hợp lệ %q", options.Arg(0))
+		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
 	}
 	store, err := content.Open(ctx, *dbPath)
 	if err != nil {
@@ -131,7 +131,7 @@ func run(ctx context.Context, args []string) error {
 
 func readBody(path string) (string, error) {
 	if path == "" {
-		return "", errors.New("lệnh draft cần -file")
+		return "", errors.New("-file is required")
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -156,7 +156,7 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 	}
 	serverResult := make(chan error, 1)
 	go func() { serverResult <- server.Serve(listener) }()
-	log.Printf("Phục vụ CMS tại http://%s", listener.Addr())
+	log.Printf("Serving CMS at http://%s", listener.Addr())
 
 	select {
 	case err := <-serverResult:
