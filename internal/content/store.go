@@ -149,21 +149,26 @@ func (s *Store) Publish(ctx context.Context, slug string) error {
 	return s.publish(ctx, slug, nil)
 }
 
-// CheckReady verifies that the article table is readable. An empty store is ready.
+const listPublishedSQL = `
+		SELECT a.slug, r.title, a.published_at
+		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`
+
+// CheckReady checks that the public listing query can run. An empty store is ready.
 func (s *Store) CheckReady(ctx context.Context) error {
-	var one int
-	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM articles LIMIT 1").Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	// SQLite resolves all referenced tables and columns without returning
+	// or sorting the public listing.
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL+" LIMIT 0")
+	if err != nil {
+		return err
 	}
-	return err
+	defer rows.Close()
+	rows.Next()
+	return rows.Err()
 }
 
 func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.slug, r.title, a.published_at
-		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
-		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL)
 	if err != nil {
 		return nil, err
 	}
