@@ -21,11 +21,15 @@ const MaxBodyBytes = 1 << 20
 var (
 	ErrNotFound  = errors.New("không tìm thấy bài viết")
 	ErrDuplicate = errors.New("slug đã được sử dụng")
+	ErrConflict  = errors.New("revision hoặc phiên bản bài đã thay đổi")
 	slugPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 //go:embed schema.sql
 var initialSchema string
+
+//go:embed revisions.sql
+var revisionSchema string
 
 type ArticleSummary struct {
 	Slug        string
@@ -51,7 +55,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	file := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	file.RawQuery = "_busy_timeout=5000&_txlock=immediate"
+	file.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", file.String())
 	if err != nil {
 		return nil, err
@@ -74,12 +78,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch version {
-	case 0:
+	if version == 0 {
 		if _, err := tx.ExecContext(ctx, initialSchema); err != nil {
 			return err
 		}
+		version = 1
+	}
+	switch version {
 	case 1:
+		if _, err := tx.ExecContext(ctx, revisionSchema); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
 	}
@@ -94,38 +104,49 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 	if len(slug) > 120 || !slugPattern.MatchString(slug) {
 		return errors.New("slug cần từ 1 đến 120 ký tự gồm chữ thường ASCII, số và dấu gạch ngang giữa các từ")
 	}
-	title = strings.TrimSpace(title)
-	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
-		return errors.New("tiêu đề cần từ 1 đến 200 ký tự UTF-8")
+	title, err := validateText(title, body)
+	if err != nil {
+		return err
 	}
-	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
-		return errors.New("nội dung cần là văn bản UTF-8 từ 1 byte đến 1 MiB")
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO articles (slug, title, body) VALUES (?, ?, ?)
-		ON CONFLICT (slug) DO NOTHING`, slug, title, body)
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO articles (slug) VALUES (?) ON CONFLICT (slug) DO NOTHING`, slug)
 	if err != nil {
 		return err
 	}
 	count, err := result.RowsAffected()
-	if err == nil && count == 0 {
+	if err != nil {
+		return err
+	}
+	if count == 0 {
 		return ErrDuplicate
 	}
-	return err
+	id, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if err := appendRevision(ctx, tx, id, title, body, false); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func validateText(title, body string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
+		return "", errors.New("tiêu đề cần từ 1 đến 200 ký tự UTF-8")
+	}
+	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
+		return "", errors.New("nội dung cần là văn bản UTF-8 từ 1 byte đến 1 MiB")
+	}
+	return title, nil
 }
 
 func (s *Store) Publish(ctx context.Context, slug string) error {
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE articles SET published_at = COALESCE(published_at, ?)
-		WHERE slug = ?`, time.Now().Unix(), slug)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count == 0 {
-		return ErrNotFound
-	}
-	return err
+	return s.publish(ctx, slug, nil)
 }
 
 // CheckReady verifies that the article table is readable. An empty store is ready.
@@ -140,8 +161,9 @@ func (s *Store) CheckReady(ctx context.Context) error {
 
 func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT slug, title, published_at FROM articles
-		WHERE published_at IS NOT NULL ORDER BY published_at DESC, slug`)
+		SELECT a.slug, r.title, a.published_at
+		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +186,9 @@ func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) 
 	var article Article
 	var publishedAt int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT slug, title, body, published_at FROM articles
-		WHERE slug = ? AND published_at IS NOT NULL`, slug).
+		SELECT a.slug, r.title, r.body, a.published_at
+		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		WHERE a.slug = ?`, slug).
 		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
