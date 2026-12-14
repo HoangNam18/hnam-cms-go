@@ -166,3 +166,52 @@ func (s *Store) publish(ctx context.Context, slug string, target *Publication, s
 	}
 	return tx.Commit()
 }
+
+// UnpublishAs removes only the reviewed live revision, even when a newer draft exists.
+func (s *Store) UnpublishAs(ctx context.Context, slug string, target Publication, session string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	user, err := userForSession(ctx, tx, session)
+	if err != nil {
+		return err
+	}
+	if user.Role != "publisher" && user.Role != "administrator" {
+		return ErrForbidden
+	}
+
+	var id, version int64
+	var live *int64
+	var applied bool
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.lock_version, a.published_revision_id,
+        EXISTS (SELECT 1 FROM article_withdrawals w
+                WHERE w.article_id=a.id AND w.lock_version=? AND w.revision_id=?)
+        FROM articles a WHERE a.slug=?`, target.LockVersion, target.RevisionID, slug).
+		Scan(&id, &version, &live, &applied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if live == nil && applied && version-1 == target.LockVersion {
+		return nil
+	}
+	if live == nil || *live != target.RevisionID || version != target.LockVersion {
+		return ErrConflict
+	}
+
+	// Advance the lock so an earlier publish request cannot make the page live again.
+	if _, err := tx.ExecContext(ctx, `UPDATE articles SET published_revision_id=NULL,
+        published_at=NULL, lock_version=lock_version+1 WHERE id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO article_withdrawals
+        (article_id, revision_id, lock_version, actor_id, withdrawn_at) VALUES (?, ?, ?, ?, ?)`,
+		id, target.RevisionID, version, user.ID, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

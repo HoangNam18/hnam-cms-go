@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,7 +62,8 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
-	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publish)
+	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publication(server.store.PublishAs))
+	mux.HandleFunc("POST /api/v1/articles/{slug}/unpublish", server.publication(server.store.UnpublishAs))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			public.ServeHTTP(w, r)
@@ -268,33 +270,35 @@ func (s *server) edit(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) publish(w http.ResponseWriter, r *http.Request) {
-	user, err := s.store.SessionUser(r.Context(), token(r))
-	if err != nil {
-		storeError(w, err)
-		return
+func (s *server) publication(apply func(context.Context, string, content.Publication, string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := s.store.SessionUser(r.Context(), token(r))
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		if user.Role == "editor" {
+			storeError(w, content.ErrForbidden)
+			return
+		}
+		var input struct {
+			Revision int64
+			Version  int64
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Revision < 1 || input.Version < 1 {
+			failure(w, http.StatusBadRequest, "invalid_input")
+			return
+		}
+		target := content.Publication{RevisionID: input.Revision, LockVersion: input.Version}
+		if err := apply(r.Context(), r.PathValue("slug"), target, token(r)); err != nil {
+			storeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if user.Role == "editor" {
-		storeError(w, content.ErrForbidden)
-		return
-	}
-	var input struct {
-		Revision int64
-		Version  int64
-	}
-	if !decode(w, r, &input) {
-		return
-	}
-	if input.Revision < 1 || input.Version < 1 {
-		failure(w, http.StatusBadRequest, "invalid_input")
-		return
-	}
-	target := content.Publication{RevisionID: input.Revision, LockVersion: input.Version}
-	if err := s.store.PublishAs(r.Context(), r.PathValue("slug"), target, token(r)); err != nil {
-		storeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, input any) bool {
