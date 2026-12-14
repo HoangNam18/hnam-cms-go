@@ -2,6 +2,21 @@
 
 An early-stage, open-source CMS for self-hosted websites. The CLI creates drafts and publishes articles to a public site backed by SQLite.
 
+## Deployment settings
+
+The database flag belongs before the subcommand:
+
+- `-db path` (default `cms.db`): SQLite database file used by all commands.
+- `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
+- `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
+- `publish -slug value`: publish an existing draft.
+
+The process runs in the foreground, logs to standard error and shuts down
+gracefully on SIGINT or SIGTERM. For browser administration through a reverse
+proxy, the [editorial API guide](docs/editorial-api.md) documents the origin
+setting and account commands. See the [deployment settings reference](docs/deployment.md)
+for service expectations and examples that use a test database.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:
@@ -10,12 +25,32 @@ Install Go 1.26 or later. From the repository root:
 demo_dir=$(mktemp -d)
 printf 'Hello from HNAM CMS.\n' > "$demo_dir/article.txt"
 
-go run ./cmd/cms -db "$demo_dir/cms.db" draft \
+go run ./cmd/cms -db "$demo_dir/cms-test.db" draft \
   -slug hello -title 'Hello' -file "$demo_dir/article.txt"
-go run ./cmd/cms -db "$demo_dir/cms.db" publish -slug hello
-go run ./cmd/cms -db "$demo_dir/cms.db" serve
+go run ./cmd/cms -db "$demo_dir/cms-test.db" publish -slug hello
+go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 ```
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
+## Edit in a browser
+
+Create an account with the [editorial guide](docs/editorial-api.md) using the same database as the server. Open [the editor](http://127.0.0.1:8098/admin/) and sign in. The executable includes the web interface and serves it locally.
+
+Editors can write and preview saved revisions. Publishers and Administrators can confirm publication after reviewing a preview. Saving an edit leaves the current public page in place until the new revision is published. Use the language control to switch between Vietnamese and English.
+
+## Edit a draft without changing the public article
+
+The local `revisions -slug hello` command returns the current `lock_version`, the draft and published revision IDs, and the saved revisions. Pass that lock version to `edit -slug hello -title 'Updated title' -file article.txt -version VERSION`. Saving creates a new draft revision. Use `revisions` again to review it and then `publish -slug hello -revision ID -version VERSION` to publish that exact draft.
+
+The CLI also accepts `publish -slug hello` to publish the current draft. Use the explicit ID and version when a review must apply to a specific revision. Repeating the same successful publication keeps its original timestamp and event record.
+
+## Upgrade an existing SQLite database
+
+Stop the CMS and any other writers, then make a consistent SQLite backup. Start the upgraded binary using a copy first. The first command that opens the database migrates it to the current schema in one transaction. Check the public site and local revision history on the copy before using it as the active database. To go back to an older binary, stop the upgraded process and restore the pre-upgrade backup.
+
+See the [editorial API guide](docs/editorial-api.md) for local account creation, login and Editor/Publisher permissions.
+
 See [how to contribute](CONTRIBUTING.md) and the [Apache License 2.0](LICENSE).
+
+For a consistent SQLite backup before an upgrade or a rollback, see [Backup and restore](docs/backup-restore.md).

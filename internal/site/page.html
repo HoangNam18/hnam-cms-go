@@ -18,18 +18,29 @@
     header, li { border-bottom: 1px solid #cacfc5; padding: .8rem 0; }
     ul { padding: 0; list-style: none; }
     time { display: block; font-size: .88rem; color: #4d605b; }
+    article { overflow-wrap: anywhere; }
+    article ul { padding-left: 1.4em; list-style: disc; }
+    article li { border: none; padding: .15em; }
+    article p, article h2, article li { white-space: pre-wrap; }
+    article p:empty { min-height: 1em; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
   <a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
-  {{if .Article}}<header><nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav></header>{{end}}
+  {{if .Preview}}<header>Bản xem trước</header>{{else if .Article}}<header><nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav></header>{{end}}
   <main id="main" tabindex="-1">
     {{with .Article}}
     <article>
       <h1>{{.Title}}</h1>
-      <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
-      <p class="body">{{.Body}}</p>
+      {{if not $.Preview}}<time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>{{end}}
+      {{if .Blocks}}
+        {{range $i,$b:=.Blocks}}
+          {{if eq .Kind "bullet"}}{{if startsList $.Article.Blocks $i}}<ul>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ul>{{end}}
+          {{else if eq .Kind "heading"}}<h2>{{template "runs" .}}</h2>
+          {{else}}<p>{{template "runs" .}}</p>{{end}}
+        {{end}}
+      {{else}}<p class="body">{{.Body}}</p>{{end}}
     </article>
     {{else}}
     <h1>Bài viết</h1>
@@ -47,3 +58,4 @@
   </main>
 </body>
 </html>
+{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
