@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"hnamcms/internal/admin"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
 )
@@ -32,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "đường dẫn tệp SQLite")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish} [tùy chọn]")
+		fmt.Fprintln(root.Output(), "Cách dùng  cms [-db path] {serve | draft | edit | revisions | publish | user} [tùy chọn]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -43,12 +45,16 @@ func run(ctx context.Context, args []string) error {
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
+	if command == "user" {
+		return manageUsers(ctx, *dbPath, root.Args()[1:])
+	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "địa chỉ HTTP")
-		action = func(store *content.Store) error { return serve(ctx, *addr, site.New(store)) }
+		origin := options.String("origin", "", "địa chỉ gốc của trình duyệt khi dùng quản trị")
+		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, store) }
 	case "draft":
 		slug := options.String("slug", "", "đường dẫn bài viết")
 		title := options.String("title", "", "tiêu đề bài viết")
@@ -142,12 +148,60 @@ func readBody(path string) (string, error) {
 	return string(body), err
 }
 
-func serve(ctx context.Context, addr string, handler http.Handler) error {
+func manageUsers(ctx context.Context, path string, args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(os.Stdout, "Cách dùng  cms user {create | disable} -username USER [-role ROLE]")
+		return nil
+	}
+	action := args[0]
+	if action != "create" && action != "disable" {
+		return errors.New("user command must be create or disable")
+	}
+	options := flag.NewFlagSet(action, flag.ContinueOnError)
+	username := options.String("username", "", "tên tài khoản")
+	var role *string
+	if action == "create" {
+		role = options.String("role", "", "editor, publisher hoặc administrator")
+	}
+	if err := options.Parse(args[1:]); err != nil {
+		return err
+	}
+	if options.NArg() != 0 || *username == "" {
+		return errors.New("cần cung cấp -username")
+	}
+	store, err := content.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if action == "disable" {
+		return store.DisableUser(ctx, *username)
+	}
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeCharDevice != 0 {
+		return errors.New("cần truyền mật khẩu qua stdin từ nguồn không hiện ký tự")
+	}
+	password, err := io.ReadAll(io.LimitReader(os.Stdin, 1027))
+	if err != nil {
+		return err
+	}
+	defer clear(password)
+	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
+}
+
+func serve(ctx context.Context, addr, origin string, store *content.Store) error {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
+	handler, err := admin.New(store, site.New(store), origin, listener.Addr())
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,

@@ -95,15 +95,30 @@ func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
 }
 
 func (s *Store) PublishRevision(ctx context.Context, slug string, target Publication) error {
-	return s.publish(ctx, slug, &target)
+	return s.publish(ctx, slug, &target, nil)
 }
 
-func (s *Store) publish(ctx context.Context, slug string, target *Publication) error {
+func (s *Store) PublishAs(ctx context.Context, slug string, target Publication, session string) error {
+	return s.publish(ctx, slug, &target, &session)
+}
+
+func (s *Store) publish(ctx context.Context, slug string, target *Publication, session *string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var actor *int64
+	if session != nil {
+		user, err := userForSession(ctx, tx, *session)
+		if err != nil {
+			return err
+		}
+		if user.Role != "publisher" && user.Role != "administrator" {
+			return ErrForbidden
+		}
+		actor = &user.ID
+	}
 	var articleID, draft, version int64
 	var published *int64
 	err = tx.QueryRowContext(ctx, `SELECT id, draft_revision_id, published_revision_id, lock_version FROM articles WHERE slug = ?`, slug).
@@ -125,8 +140,8 @@ func (s *Store) publish(ctx context.Context, slug string, target *Publication) e
 		draft, now, articleID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at) VALUES (?, ?, ?)`,
-		articleID, draft, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at, actor_id) VALUES (?, ?, ?, ?)`,
+		articleID, draft, now, actor); err != nil {
 		return err
 	}
 	return tx.Commit()
