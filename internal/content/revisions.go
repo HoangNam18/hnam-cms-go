@@ -3,15 +3,18 @@ package content
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
 
 type Revision struct {
-	ID        int64  `json:"id"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	CreatedAt *int64 `json:"created_at"`
+	Author    *string `json:"author"`
+	Blocks    []Block `json:"blocks"`
+	ID        int64   `json:"id"`
+	Title     string  `json:"title"`
+	Body      string  `json:"body"`
+	CreatedAt *int64  `json:"created_at"`
 }
 
 type History struct {
@@ -26,9 +29,18 @@ type Publication struct {
 	LockVersion int64
 }
 
-func appendRevision(ctx context.Context, tx *sql.Tx, articleID int64, title, body string, isEdit bool) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO article_revisions (article_id, title, body, created_at)
-		VALUES (?, ?, ?, ?)`, articleID, title, body, time.Now().Unix())
+func appendRevision(ctx context.Context, tx *sql.Tx, articleID int64, draft Draft, author *int64, isEdit bool) error {
+	var blocks *string
+	if draft.Blocks != nil {
+		raw, err := json.Marshal(draft.Blocks)
+		if err != nil {
+			return err
+		}
+		str := string(raw)
+		blocks = &str
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO article_revisions (article_id, title, body, created_at, author_id, blocks)
+    VALUES (?, ?, ?, ?, ?, ?)`, articleID, draft.Title, draft.Body, time.Now().Unix(), author, blocks)
 	if err != nil {
 		return err
 	}
@@ -42,8 +54,11 @@ func appendRevision(ctx context.Context, tx *sql.Tx, articleID int64, title, bod
 }
 
 func (s *Store) SaveDraft(ctx context.Context, slug, title, body string, version int64) error {
-	title, err := validateText(title, body)
-	if err != nil {
+	return s.Edit(ctx, slug, Draft{Title: title, Body: body}, version, nil)
+}
+
+func (s *Store) Edit(ctx context.Context, slug string, draft Draft, version int64, author *int64) error {
+	if err := draft.validate(); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -62,7 +77,7 @@ func (s *Store) SaveDraft(ctx context.Context, slug, title, body string, version
 	if currentVersion != version {
 		return ErrConflict
 	}
-	if err := appendRevision(ctx, tx, articleID, title, body, true); err != nil {
+	if err := appendRevision(ctx, tx, articleID, draft, author, true); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -71,16 +86,21 @@ func (s *Store) SaveDraft(ctx context.Context, slug, title, body string, version
 func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
 	var history History
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.lock_version, a.draft_revision_id, a.published_revision_id, r.id, r.title, r.body, r.created_at
-		FROM articles a JOIN article_revisions r ON r.article_id = a.id WHERE a.slug = ? ORDER BY r.id DESC`, slug)
+		SELECT a.lock_version, a.draft_revision_id, a.published_revision_id, r.id, r.title, r.body, r.created_at, u.username, r.blocks
+		FROM articles a JOIN article_revisions r ON r.article_id = a.id LEFT JOIN users u ON u.id=r.author_id WHERE a.slug = ? ORDER BY r.id DESC`, slug)
 	if err != nil {
 		return history, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var revision Revision
+		var raw *string
 		if err := rows.Scan(&history.LockVersion, &history.DraftRevisionID, &history.PublishedRevisionID,
-			&revision.ID, &revision.Title, &revision.Body, &revision.CreatedAt); err != nil {
+			&revision.ID, &revision.Title, &revision.Body, &revision.CreatedAt, &revision.Author, &raw); err != nil {
+			return History{}, err
+		}
+		revision.Blocks, err = decodeBlocks(raw)
+		if err != nil {
 			return History{}, err
 		}
 		history.Revisions = append(history.Revisions, revision)
@@ -95,15 +115,30 @@ func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
 }
 
 func (s *Store) PublishRevision(ctx context.Context, slug string, target Publication) error {
-	return s.publish(ctx, slug, &target)
+	return s.publish(ctx, slug, &target, nil)
 }
 
-func (s *Store) publish(ctx context.Context, slug string, target *Publication) error {
+func (s *Store) PublishAs(ctx context.Context, slug string, target Publication, session string) error {
+	return s.publish(ctx, slug, &target, &session)
+}
+
+func (s *Store) publish(ctx context.Context, slug string, target *Publication, session *string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var actor *int64
+	if session != nil {
+		user, err := userForSession(ctx, tx, *session)
+		if err != nil {
+			return err
+		}
+		if user.Role != "publisher" && user.Role != "administrator" {
+			return ErrForbidden
+		}
+		actor = &user.ID
+	}
 	var articleID, draft, version int64
 	var published *int64
 	err = tx.QueryRowContext(ctx, `SELECT id, draft_revision_id, published_revision_id, lock_version FROM articles WHERE slug = ?`, slug).
@@ -125,8 +160,57 @@ func (s *Store) publish(ctx context.Context, slug string, target *Publication) e
 		draft, now, articleID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at) VALUES (?, ?, ?)`,
-		articleID, draft, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at, actor_id) VALUES (?, ?, ?, ?)`,
+		articleID, draft, now, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UnpublishAs removes only the reviewed live revision, even when a newer draft exists.
+func (s *Store) UnpublishAs(ctx context.Context, slug string, target Publication, session string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	user, err := userForSession(ctx, tx, session)
+	if err != nil {
+		return err
+	}
+	if user.Role != "publisher" && user.Role != "administrator" {
+		return ErrForbidden
+	}
+
+	var id, version int64
+	var live *int64
+	var applied bool
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.lock_version, a.published_revision_id,
+        EXISTS (SELECT 1 FROM article_withdrawals w
+                WHERE w.article_id=a.id AND w.lock_version=? AND w.revision_id=?)
+        FROM articles a WHERE a.slug=?`, target.LockVersion, target.RevisionID, slug).
+		Scan(&id, &version, &live, &applied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if live == nil && applied && version-1 == target.LockVersion {
+		return nil
+	}
+	if live == nil || *live != target.RevisionID || version != target.LockVersion {
+		return ErrConflict
+	}
+
+	// Advance the lock so an earlier publish request cannot make the page live again.
+	if _, err := tx.ExecContext(ctx, `UPDATE articles SET published_revision_id=NULL,
+        published_at=NULL, lock_version=lock_version+1 WHERE id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO article_withdrawals
+        (article_id, revision_id, lock_version, actor_id, withdrawn_at) VALUES (?, ?, ?, ?, ?)`,
+		id, target.RevisionID, version, user.ID, time.Now().Unix()); err != nil {
 		return err
 	}
 	return tx.Commit()
