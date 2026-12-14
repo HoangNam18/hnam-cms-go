@@ -1,0 +1,43 @@
+name: Editorial browser checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Embedded editor in Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Rebuild the embedded UI
+        working-directory: adminui
+        run: |
+          npm ci
+          npm run build
+      - name: Verify the committed assets
+        run: |
+          git diff --exit-code --stat -- adminui/dist
+          test -z "$(git ls-files --others --exclude-standard -- adminui/dist)"
+      - name: Install Chromium
+        working-directory: adminui
+        run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile the CMS
+        run: go build -mod=readonly -o cms ./cmd/cms
+      - name: Exercise the editorial workflow
+        working-directory: adminui
+        env:
+          CMS_BIN: ../cms
+        run: npm test
