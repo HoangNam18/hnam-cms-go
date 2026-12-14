@@ -13,7 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"hnamcms/adminui"
 	"hnamcms/internal/content"
+	"hnamcms/internal/site"
+	"strconv"
 )
 
 const cookieName = "hnam_session"
@@ -48,6 +51,9 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 		server.origins = []string{"http://" + listener.String(), "http://localhost:" + port}
 	}
 	mux := http.NewServeMux()
+	adminui.Register(mux)
+	mux.HandleFunc("GET /api/v1/articles", server.list)
+	mux.HandleFunc("GET /api/v1/articles/{slug}/preview/{id}", server.preview)
 	mux.HandleFunc("POST /api/v1/auth/login", server.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", server.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", server.me)
@@ -57,7 +63,7 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publish)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			public.ServeHTTP(w, r)
 			return
 		}
@@ -188,18 +194,19 @@ func (s *server) authorized(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) create(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(w, r) {
+	user, err := s.store.SessionUser(r.Context(), token(r))
+	if err != nil {
+		storeError(w, err)
 		return
 	}
 	var input struct {
-		Slug  string
-		Title string
-		Body  string
+		content.Draft
+		Slug string
 	}
 	if !decode(w, r, &input) {
 		return
 	}
-	if err := s.store.CreateDraft(r.Context(), input.Slug, input.Title, input.Body); err != nil {
+	if err := s.store.Create(r.Context(), input.Slug, input.Draft, &user.ID); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -219,12 +226,13 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) edit(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(w, r) {
+	user, err := s.store.SessionUser(r.Context(), token(r))
+	if err != nil {
+		storeError(w, err)
 		return
 	}
 	var input struct {
-		Title   string
-		Body    string
+		content.Draft
 		Version int64
 	}
 	if !decode(w, r, &input) {
@@ -234,7 +242,7 @@ func (s *server) edit(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_input")
 		return
 	}
-	if err := s.store.SaveDraft(r.Context(), r.PathValue("slug"), input.Title, input.Body, input.Version); err != nil {
+	if err := s.store.Edit(r.Context(), r.PathValue("slug"), input.Draft, input.Version, &user.ID); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -315,4 +323,38 @@ func storeError(w http.ResponseWriter, err error) {
 		log.Printf("admin store: %v", err)
 		failure(w, http.StatusInternalServerError, "internal_error")
 	}
+}
+
+func (s *server) list(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(w, r) {
+		return
+	}
+	query := r.URL.Query()
+	page := 1
+	if query.Has("page") {
+		page, _ = strconv.Atoi(query.Get("page"))
+	}
+	result, err := s.store.ListDrafts(r.Context(), query.Get("state"), query.Get("q"), page)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, result)
+}
+
+func (s *server) preview(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(w, r) {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		storeError(w, content.ErrInvalid)
+		return
+	}
+	article, err := s.store.Preview(r.Context(), r.PathValue("slug"), id)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	site.Preview(w, article)
 }

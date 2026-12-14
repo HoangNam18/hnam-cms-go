@@ -43,7 +43,8 @@ type ArticleSummary struct {
 
 type Article struct {
 	ArticleSummary
-	Body string
+	Body   string
+	Blocks []Block
 }
 
 type Store struct {
@@ -94,12 +95,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 		version = 2
 	}
-	switch version {
-	case 2:
+	if version == 2 {
 		if _, err := tx.ExecContext(ctx, authSchema); err != nil {
 			return err
 		}
+		version = 3
+	}
+	switch version {
 	case 3:
+		if _, err := tx.ExecContext(ctx, editorialSchema); err != nil {
+			return err
+		}
+	case 4:
 	default:
 		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
 	}
@@ -111,11 +118,14 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error {
+	return s.Create(ctx, slug, Draft{Title: title, Body: body}, nil)
+}
+
+func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *int64) error {
 	if len(slug) > 120 || !slugPattern.MatchString(slug) {
 		return fmt.Errorf("%w: slug cần từ 1 đến 120 ký tự gồm chữ thường ASCII, số và dấu gạch ngang giữa các từ", ErrInvalid)
 	}
-	title, err := validateText(title, body)
-	if err != nil {
+	if err := draft.validate(); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -138,7 +148,7 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 	if err != nil {
 		return err
 	}
-	if err := appendRevision(ctx, tx, id, title, body, false); err != nil {
+	if err := appendRevision(ctx, tx, id, draft, author, false); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -185,11 +195,12 @@ func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
 func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) {
 	var article Article
 	var publishedAt int64
+	var raw *string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.slug, r.title, r.body, a.published_at
+		SELECT a.slug, r.title, r.body, a.published_at, r.blocks
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
 		WHERE a.slug = ?`, slug).
-		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt)
+		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}
@@ -197,5 +208,6 @@ func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) 
 		return Article{}, err
 	}
 	article.PublishedAt = time.Unix(publishedAt, 0).UTC()
-	return article, nil
+	article.Blocks, err = decodeBlocks(raw)
+	return article, err
 }
