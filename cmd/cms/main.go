@@ -143,7 +143,11 @@ func run(ctx context.Context, args []string) error {
 	if options.NArg() > 0 {
 		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
 	}
-	store, err := content.Open(ctx, *dbPath)
+	openStore := content.Open
+	if command == "worker" {
+		openStore = content.OpenWorker
+	}
+	store, err := openStore(ctx, *dbPath)
 	if err != nil {
 		return err
 	}

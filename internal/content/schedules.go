@@ -180,6 +180,23 @@ func (s *Store) executeJob(ctx context.Context, id int64, token string, clock fu
 	return tx.Commit()
 }
 
+// OpenWorker tolerates a concurrent writer during worker startup.
+func OpenWorker(ctx context.Context, path string) (*Store, error) {
+	for attempt := 0; ; attempt++ {
+		store, err := Open(ctx, path)
+		if !storageBusy(err) || attempt == 4 {
+			return store, err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func storageBusy(err error) bool {
 	var sqliteErr *sqlite.Error
 	return errors.As(err, &sqliteErr) && (sqliteErr.Code()&255 == 5 || sqliteErr.Code()&255 == 6)
