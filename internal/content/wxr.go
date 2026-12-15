@@ -30,7 +30,7 @@ func PreviewWXR(r io.Reader) (WXRReport, error) {
 		return WXRReport{}, err
 	}
 	if feed.Version == "" {
-		return WXRReport{}, fmt.Errorf("thiếu phiên bản WXR")
+		return WXRReport{}, fmt.Errorf("missing WXR version")
 	}
 	report := WXRReport{Posts: []WXRItem{}, Unsupported: []WXRItem{}, Conflicts: []WXRItem{}}
 	seen := make(map[string]bool)
