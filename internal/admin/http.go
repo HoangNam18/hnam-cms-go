@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"hnamcms/adminui"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
-	"strconv"
 )
 
 const cookieName = "hnam_session"
@@ -96,11 +96,8 @@ func (s *server) sameOrigin(r *http.Request) bool {
 	return false
 }
 
-func (s *server) reserveAttempt(remote string, now time.Time) bool {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
+// Reserve before checking the password so simultaneous failures share the limit.
+func (s *server) reserveAttempt(host string, now time.Time) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.attempts[host]
@@ -112,17 +109,33 @@ func (s *server) reserveAttempt(remote string, now time.Time) bool {
 				}
 			}
 			if len(s.attempts) >= 4096 {
-				return false
+				return time.Time{}, false
 			}
 		}
 		entry = attempts{until: now.Add(time.Minute)}
 	}
 	if entry.count >= 5 {
-		return false
+		return time.Time{}, false
 	}
 	entry.count++
 	s.attempts[host] = entry
-	return true
+	return entry.until, true
+}
+
+// A slow success must never refund a failure in the next window.
+func (s *server) releaseAttempt(host string, until time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.attempts[host]
+	if !ok || !entry.until.Equal(until) {
+		return
+	}
+	entry.count--
+	if entry.count == 0 {
+		delete(s.attempts, host)
+	} else {
+		s.attempts[host] = entry
+	}
 }
 
 func token(r *http.Request) string {
@@ -146,11 +159,6 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if !s.reserveAttempt(r.RemoteAddr, time.Now()) {
-		w.Header().Set("Retry-After", "60")
-		failure(w, http.StatusTooManyRequests, "rate_limited")
-		return
-	}
 	select {
 	case s.hashSlots <- struct{}{}:
 		defer func() { <-s.hashSlots }()
@@ -159,11 +167,22 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	until, ok := s.reserveAttempt(host, time.Now())
+	if !ok {
+		w.Header().Set("Retry-After", "60")
+		failure(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	user, session, err := s.store.Login(r.Context(), input.Username, input.Password, token(r))
 	if err != nil {
 		storeError(w, err)
 		return
 	}
+	s.releaseAttempt(host, until)
 	s.setCookie(w, session, content.SessionSeconds)
 	respond(w, http.StatusOK, user)
 }
