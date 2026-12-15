@@ -16,6 +16,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+//go:embed schedules.sql
+var scheduleSchema string
+
 const MaxBodyBytes = 1 << 20
 
 var (
@@ -114,7 +117,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
