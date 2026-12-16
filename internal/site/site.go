@@ -27,7 +27,19 @@ type pageData struct {
 }
 
 func New(store *content.Store) http.Handler {
+	return newSite(store, "")
+}
+
+// NewWithOrigin serves the public site and RSS feed at the supplied HTTP origin.
+func NewWithOrigin(store *content.Store, origin string) http.Handler {
+	return newSite(store, origin)
+}
+
+func newSite(store *content.Store, origin string) http.Handler {
 	mux := http.NewServeMux()
+	if origin != "" {
+		mux.HandleFunc("GET /rss.xml", rssHandler(store, origin))
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		articles, err := store.ListPublished(r.Context())
 		if err != nil {
