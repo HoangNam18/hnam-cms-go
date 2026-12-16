@@ -17,6 +17,8 @@ proxy, the [editorial API guide](docs/editorial-api.md) documents the origin
 setting and account commands. See the [deployment settings reference](docs/deployment.md)
 for service expectations and examples that use a test database.
 
+Preview a [Joomla article export](docs/joomla-preview.md) without opening SQLite.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "categories": [{"id": 7, "title": "News"}],
+  "articles": [
+    {
+      "id": 42,
+      "alias": "launch-notes",
+      "title": "Launch notes",
+      "catid": 7,
+      "images": {
+        "image_intro": "images/launch.jpg",
+        "image_fulltext": "images/launch-full.jpg"
+      }
+    },
+    {
+      "id": 43,
+      "alias": "unassigned",
+      "title": "Unassigned",
+      "catid": 99
+    }
+  ]
+}
