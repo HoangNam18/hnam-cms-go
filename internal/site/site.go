@@ -24,6 +24,7 @@ type pageData struct {
 	Title    string
 	Articles []content.ArticleSummary
 	Article  *content.Article
+	Tag      *content.Tag
 }
 
 func New(store *content.Store) http.Handler {
@@ -48,6 +49,19 @@ func New(store *content.Store) http.Handler {
 			return
 		}
 		render(w, pageData{Title: article.Title, Article: &article})
+	})
+	mux.HandleFunc("GET /tags/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		tag, articles, err := store.ListPublishedByTag(r.Context(), r.PathValue("slug"))
+		if errors.Is(err, content.ErrTagNotFound) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		render(w, pageData{Title: tag.Name, Articles: articles, Tag: &tag})
 	})
 	return mux
 }

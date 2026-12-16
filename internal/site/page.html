@@ -28,7 +28,7 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
-  {{if .Preview}}<header>Bản xem trước</header>{{else if .Article}}<header><nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav></header>{{end}}
+  {{if .Preview}}<header>Bản xem trước</header>{{else if or .Article .Tag}}<header><nav aria-label="Điều hướng"><a href="/">Tất cả bài viết</a></nav></header>{{end}}
   <main id="main" tabindex="-1">
     {{with .Article}}
     <article>
@@ -43,7 +43,7 @@
       {{else}}<p class="body">{{.Body}}</p>{{end}}
     </article>
     {{else}}
-    <h1>Bài viết</h1>
+    <h1>{{.Title}}</h1>
     {{if .Articles}}
     <ul>
       {{range .Articles}}
