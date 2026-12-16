@@ -118,6 +118,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
