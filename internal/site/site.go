@@ -16,9 +16,13 @@ import (
 //go:embed page.html
 var pages embed.FS
 
-var page = template.Must(template.ParseFS(pages, "page.html"))
+var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
+	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
+	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
+}).ParseFS(pages, "page.html"))
 
 type pageData struct {
+	Preview  bool
 	Title    string
 	Articles []content.ArticleSummary
 	Article  *content.Article
@@ -67,13 +71,23 @@ func render(w http.ResponseWriter, data pageData) {
 		serverError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-cache")
+	if data.Preview {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Robots-Tag", "noindex")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = html.WriteTo(w)
 }
 
 func serverError(w http.ResponseWriter, err error) {
-	log.Printf("phục vụ trang: %v", err)
+	log.Printf("serve page: %v", err)
 	http.Error(w, "Không thể tải trang.", http.StatusInternalServerError)
+}
+
+func Preview(w http.ResponseWriter, article content.Article) {
+	render(w, pageData{Title: article.Title, Article: &article, Preview: true})
 }
