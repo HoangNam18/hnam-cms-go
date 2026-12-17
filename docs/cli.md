@@ -1,48 +1,60 @@
 # CMS command-line reference
 
-Run `go build -o cms ./cmd/cms` from the repository root. The examples
-below use the resulting executable rather than `go run`, so the shell
-reports the exit status of `cms` itself.
+Run `go build -mod=readonly -o cms ./cmd/cms` from the repository root. The
+examples use the resulting executable so the shell reports its exit status
+directly.
 
 ```text
-cms [-db path] {serve | draft | publish} [options]
+cms [-db path] {serve | draft | edit | revisions | publish | user} [options]
+cms [-db path] user {create | disable} [options]
 ```
 
-Put the root flag `-db` **before** the subcommand and the subcommand flags
-**after** it. `-db` defaults to `cms.db` relative to the current working
-directory. A command and its options take no positional arguments.
+Put `-db` before the command, and command flags after the command (or after
+the action for `user`). The default database is `cms.db` in the current
+working directory. Commands do not accept extra positional arguments.
 
 | Command | Options | Output on success |
 | --- | --- | --- |
-| `draft` | `-slug`, `-title`, and `-file` (a UTF-8 text file) | Prints a draft confirmation to stdout: `Đã lưu bản nháp <slug>`. |
-| `publish` | `-slug` for an existing draft | Prints the published path to stdout: `Bài viết đã xuất bản tại /articles/<slug>`. |
-| `serve` | `-addr`, default `127.0.0.1:8098` | Logs the listening URL to stderr and runs until stopped. |
+| `draft` | `-slug`, `-title`, `-file` (UTF-8 content) | `Saved draft <slug>` on stdout |
+| `edit` | `-slug`, `-title`, `-file`, `-version` (positive current lock version) | No output; saves a new draft without changing the published revision |
+| `revisions` | `-slug` | JSON on stdout, including the lock version, draft and published revision IDs, and revision history |
+| `publish` | `-slug`; optionally both `-revision` and `-version` (positive integers) | `Published article at /articles/<slug>` on stdout |
+| `serve` | `-addr` (default `127.0.0.1:8098`), `-origin` (administration browser origin, optional) | Listening URL on stderr; stays in the foreground until stopped |
+| `user create` | `-username`, `-role` (`editor`, `publisher`, or `administrator`); reads the password from non-terminal stdin | No output |
+| `user disable` | `-username` | No output |
+
+Without explicit revision and version flags, `publish` publishes the current
+draft. When reviewing an exact revision, take both values from `revisions`;
+an out-of-date version is rejected. See the [editorial API guide](editorial-api.md)
+for account setup, password input and the browser origin.
+See the [deployment settings reference](deployment.md) for service setup.
 
 ## Try it with a temporary database
 
 ```sh
 ./cms -help
 ./cms draft -help
+./cms user -h
 
 demo_dir=$(mktemp -d)
 printf 'Hello from HNAM CMS.\n' > "$demo_dir/article.txt"
 ./cms -db "$demo_dir/cms.db" draft \
   -slug hello -title 'Hello' -file "$demo_dir/article.txt"
+./cms -db "$demo_dir/cms.db" revisions -slug hello
 ./cms -db "$demo_dir/cms.db" publish -slug hello
 ./cms -db "$demo_dir/cms.db" serve -addr 127.0.0.1:8098
 ```
 
-While the server is running, open
-[the test article](http://127.0.0.1:8098/articles/hello). Press Ctrl+C to
-shut the server down. Keep the binary's working directory consistent, or
+While the server is running, open [the test article](http://127.0.0.1:8098/articles/hello).
+Press Ctrl+C to stop the server. Keep the working directory consistent, or
 use an absolute database path to avoid opening a different database.
 
 ## Exit status
 
-- `0`: successful command, help (`-h` or `-help`), or no subcommand. The
-  last case prints root usage. A server that shuts down successfully also
-  exits with status 0.
-- `1`: unknown command, unrecognized flag, extra positional argument, or
-  an operational error. Errors are printed to stderr. For example,
-  `./cms publish -db demo.db -slug hello` exits with status 1 because
-  `-db` is a root flag, not a `publish` flag.
+- `0`: success, help, no command, or a graceful server shutdown after SIGINT
+  or SIGTERM. Use `./cms -h`, `./cms <command> -h` for commands other than
+  `user`, `./cms user -h`, or `./cms user <action> -h`.
+- `1`: an unknown command or action, wrong flag, extra positional argument,
+  invalid input, or operational error. Errors are reported on stderr.
+  For example, `./cms publish -db demo.db -slug hello` exits with status 1
+  because `-db` is a root flag, not a `publish` flag.

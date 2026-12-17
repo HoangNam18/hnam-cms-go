@@ -19,13 +19,24 @@ import (
 const MaxBodyBytes = 1 << 20
 
 var (
-	ErrNotFound  = errors.New("không tìm thấy bài viết")
-	ErrDuplicate = errors.New("slug đã được sử dụng")
+	ErrNotFound  = errors.New("article not found")
+	ErrDuplicate = errors.New("slug already in use")
+	ErrConflict  = errors.New("article revision or version has changed")
+	ErrInvalid   = errors.New("invalid article data")
 	slugPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 //go:embed schema.sql
 var initialSchema string
+
+//go:embed revisions.sql
+var revisionSchema string
+
+//go:embed auth.sql
+var authSchema string
+
+//go:embed withdrawals.sql
+var withdrawalSchema string
 
 type ArticleSummary struct {
 	Slug        string
@@ -35,7 +46,8 @@ type ArticleSummary struct {
 
 type Article struct {
 	ArticleSummary
-	Body string
+	Body   string
+	Blocks []Block
 }
 
 type Store struct {
@@ -44,21 +56,21 @@ type Store struct {
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	if path == "" {
-		return nil, errors.New("cần đường dẫn tệp SQLite")
+		return nil, errors.New("SQLite database path is required")
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
 	file := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	file.RawQuery = "_busy_timeout=5000&_txlock=immediate"
+	file.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", file.String())
 	if err != nil {
 		return nil, err
 	}
 	if err := migrate(ctx, db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("mở cơ sở dữ liệu: %w", err)
+		return nil, fmt.Errorf("open SQLite database: %w", err)
 	}
 	return &Store{db: db}, nil
 }
@@ -74,14 +86,37 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch version {
-	case 0:
+	if version == 0 {
 		if _, err := tx.ExecContext(ctx, initialSchema); err != nil {
 			return err
 		}
-	case 1:
+		version = 1
+	}
+	if version == 1 {
+		if _, err := tx.ExecContext(ctx, revisionSchema); err != nil {
+			return err
+		}
+		version = 2
+	}
+	if version == 2 {
+		if _, err := tx.ExecContext(ctx, authSchema); err != nil {
+			return err
+		}
+		version = 3
+	}
+	switch version {
+	case 3:
+		if _, err := tx.ExecContext(ctx, editorialSchema); err != nil {
+			return err
+		}
+		fallthrough
+	case 4:
+		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
+			return err
+		}
+	case 5:
 	default:
-		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
+		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
 	return tx.Commit()
 }
@@ -91,47 +126,62 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error {
+	return s.Create(ctx, slug, Draft{Title: title, Body: body}, nil)
+}
+
+func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *int64) error {
 	if len(slug) > 120 || !slugPattern.MatchString(slug) {
-		return errors.New("slug cần từ 1 đến 120 ký tự gồm chữ thường ASCII, số và dấu gạch ngang giữa các từ")
+		return fmt.Errorf("%w: slug must be 1 to 120 characters using lowercase ASCII letters, digits, and single hyphens between words", ErrInvalid)
 	}
-	title = strings.TrimSpace(title)
-	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
-		return errors.New("tiêu đề cần từ 1 đến 200 ký tự UTF-8")
+	if err := draft.validate(); err != nil {
+		return err
 	}
-	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
-		return errors.New("nội dung cần là văn bản UTF-8 từ 1 byte đến 1 MiB")
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO articles (slug, title, body) VALUES (?, ?, ?)
-		ON CONFLICT (slug) DO NOTHING`, slug, title, body)
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO articles (slug) VALUES (?) ON CONFLICT (slug) DO NOTHING`, slug)
 	if err != nil {
 		return err
 	}
 	count, err := result.RowsAffected()
-	if err == nil && count == 0 {
+	if err != nil {
+		return err
+	}
+	if count == 0 {
 		return ErrDuplicate
 	}
-	return err
+	id, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if err := appendRevision(ctx, tx, id, draft, author, false); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func validateText(title, body string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
+		return "", fmt.Errorf("%w: title must contain 1 to 200 UTF-8 characters", ErrInvalid)
+	}
+	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
+		return "", fmt.Errorf("%w: body must be UTF-8 text between 1 byte and 1 MiB", ErrInvalid)
+	}
+	return title, nil
 }
 
 func (s *Store) Publish(ctx context.Context, slug string) error {
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE articles SET published_at = COALESCE(published_at, ?)
-		WHERE slug = ?`, time.Now().Unix(), slug)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count == 0 {
-		return ErrNotFound
-	}
-	return err
+	return s.publish(ctx, slug, nil, nil)
 }
 
 func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT slug, title, published_at FROM articles
-		WHERE published_at IS NOT NULL ORDER BY published_at DESC, slug`)
+		SELECT a.slug, r.title, a.published_at
+		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
 	if err != nil {
 		return nil, err
 	}
@@ -153,10 +203,12 @@ func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
 func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) {
 	var article Article
 	var publishedAt int64
+	var raw *string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT slug, title, body, published_at FROM articles
-		WHERE slug = ? AND published_at IS NOT NULL`, slug).
-		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt)
+		SELECT a.slug, r.title, r.body, a.published_at, r.blocks
+		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		WHERE a.slug = ?`, slug).
+		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}
@@ -164,5 +216,6 @@ func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) 
 		return Article{}, err
 	}
 	article.PublishedAt = time.Unix(publishedAt, 0).UTC()
-	return article, nil
+	article.Blocks, err = decodeBlocks(raw)
+	return article, err
 }
