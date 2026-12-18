@@ -17,6 +17,7 @@ import (
 )
 
 const MaxBodyBytes = 1 << 20
+const schemaVersion = 5
 
 var (
 	ErrNotFound  = errors.New("article not found")
@@ -54,7 +55,7 @@ type Store struct {
 	db *sql.DB
 }
 
-func Open(ctx context.Context, path string) (*Store, error) {
+func databaseURL(path string) (*url.URL, error) {
 	if path == "" {
 		return nil, errors.New("SQLite database path is required")
 	}
@@ -62,7 +63,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	return &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}, nil
+}
+
+func Open(ctx context.Context, path string) (*Store, error) {
+	file, err := databaseURL(path)
+	if err != nil {
+		return nil, err
+	}
 	file.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", file.String())
 	if err != nil {
@@ -114,7 +122,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
 			return err
 		}
-	case 5:
+	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
