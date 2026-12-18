@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | db | draft | edit | revisions | publish | user} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -45,6 +45,9 @@ func run(ctx context.Context, args []string) error {
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
+	if command == "db" {
+		return manageDatabase(ctx, *dbPath, root.Args()[1:])
+	}
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
 	}

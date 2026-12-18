@@ -14,8 +14,8 @@ import (
 	"hnamcms/internal/content"
 )
 
-func TestDraftAndPublishAcrossProcesses(t *testing.T) {
-	dir := t.TempDir()
+func buildCMS(t *testing.T, dir string) string {
+	t.Helper()
 	name := "cms"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -27,7 +27,12 @@ func TestDraftAndPublishAcrossProcesses(t *testing.T) {
 	if out, err := exec.CommandContext(buildCtx, "go", "build", "-mod=readonly", "-o", cms, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build cms: %v\n%s", err, out)
 	}
+	return cms
+}
 
+func TestDraftAndPublishAcrossProcesses(t *testing.T) {
+	dir := t.TempDir()
+	cms := buildCMS(t, dir)
 	const (
 		slug  = "hello"
 		title = "Hello"
