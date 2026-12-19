@@ -1,4 +1,4 @@
--- Tags are additive. Creating them when missing keeps schema v5 readable
+-- Tags are additive. Creating them when missing keeps schema v6 readable
 -- by executables that do not use tags.
 CREATE TABLE IF NOT EXISTS tags (
     id INTEGER PRIMARY KEY,
