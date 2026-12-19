@@ -25,6 +25,7 @@
     article p:empty { min-height: 1em; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; }
   </style>
+  {{if .CanonicalURL}}<script type="application/ld+json">{{.ArticleJSONLD}}</script>{{end}}
 </head>
 <body>
   <a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
