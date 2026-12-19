@@ -41,3 +41,5 @@ jobs:
         env:
           CMS_BIN: ../cms
         run: npm test
+      - name: Exercise scheduled publication and the SQLite worker
+        run: python3 tests/scheduled_publication.py --producer ./cms --consumer ./cms --work-dir "$RUNNER_TEMP"
