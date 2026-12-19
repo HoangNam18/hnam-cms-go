@@ -223,7 +223,7 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 		return err
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           site.WithSearch(store, handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
