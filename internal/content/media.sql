@@ -1,4 +1,4 @@
--- Media metadata is additive. Creating it when missing keeps schema v5
+-- Media metadata is additive. Creating it when missing keeps schema v6
 -- readable by executables that do not know about media records.
 CREATE TABLE IF NOT EXISTS media (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 32),
