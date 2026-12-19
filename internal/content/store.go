@@ -16,6 +16,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+//go:embed schedules.sql
+var scheduleSchema string
+
 const MaxBodyBytes = 1 << 20
 
 var (
@@ -76,6 +79,17 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
+	var current int
+	var hasFeatureTables bool
+	// A database already upgraded by the scheduling worker may lack these tables.
+	if err := db.QueryRowContext(ctx, `SELECT user_version,
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'translation_groups') AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'article_translations')
+		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
+		return err
+	}
+	if current == 6 && hasFeatureTables {
+		return nil
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -114,7 +128,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}

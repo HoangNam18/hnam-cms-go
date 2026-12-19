@@ -1,4 +1,4 @@
--- Translation links are additive. Creating them when missing keeps schema v5
+-- Translation links are additive. Creating them when missing keeps schema v6
 -- readable by executables that do not know about translations. Each linked
 -- article keeps its own revisions and publication state.
 CREATE TABLE IF NOT EXISTS translation_groups (
