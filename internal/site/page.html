@@ -56,6 +56,12 @@
     </ul>
     {{else}}<p>Chưa có bài viết được xuất bản.</p>{{end}}
     {{end}}
+    {{if or .PreviousPage .NextPage}}
+    <nav aria-label="Phân trang">
+      {{if .PreviousPage}}<a rel="prev" href="/?page={{.PreviousPage}}">Trang trước</a>{{end}}
+      {{if .NextPage}}<a rel="next" href="/?page={{.NextPage}}">Trang sau</a>{{end}}
+    </nav>
+    {{end}}
   </main>
 </body>
 </html>

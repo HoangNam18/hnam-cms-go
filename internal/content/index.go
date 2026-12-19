@@ -9,12 +9,12 @@ import (
 // ListPublishedIndex includes a short plain-text excerpt for each public card.
 // The body is read through the published revision pointer. SQLite transfers
 // only a short prefix to the server.
-func (s *Store) ListPublishedIndex(ctx context.Context) ([]ArticleSummary, error) {
+func (s *Store) ListPublishedIndex(ctx context.Context, limit, offset int) ([]ArticleSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.slug, r.title, a.published_at, substr(r.body, 1, 512)
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
 		WHERE a.published_revision_id IS NOT NULL
-		ORDER BY a.published_at DESC, a.slug`)
+		ORDER BY a.published_at DESC, a.slug LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
