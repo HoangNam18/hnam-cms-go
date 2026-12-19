@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | translation | user | worker} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -133,6 +133,32 @@ func run(ctx context.Context, args []string) error {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(history)
+		}
+	case "translation":
+		slug := options.String("slug", "", "article slug")
+		language := options.String("language", "", "language tag of the article, such as vi or en")
+		of := options.String("of", "", "slug of an article in the translation group to join")
+		remove := options.Bool("remove", false, "take the article out of its translation group")
+		action = func(store *content.Store) error {
+			switch {
+			case *remove && (*language != "" || *of != ""):
+				return errors.New("-remove does not take -language or -of")
+			case *remove:
+				if err := store.RemoveTranslation(ctx, *slug); err != nil {
+					return err
+				}
+			case *language != "":
+				if err := store.SetTranslation(ctx, *slug, *language, *of); err != nil {
+					return err
+				}
+			case *of != "":
+				return errors.New("-of requires -language")
+			}
+			translations, err := store.Translations(ctx, *slug)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(translations)
 		}
 	default:
 		return fmt.Errorf("unknown command %q", command)
