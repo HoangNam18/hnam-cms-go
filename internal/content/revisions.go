@@ -139,32 +139,42 @@ func (s *Store) publish(ctx context.Context, slug string, target *Publication, s
 		}
 		actor = &user.ID
 	}
-	var articleID, draft, version int64
-	var published *int64
-	err = tx.QueryRowContext(ctx, `SELECT id, draft_revision_id, published_revision_id, lock_version FROM articles WHERE slug = ?`, slug).
-		Scan(&articleID, &draft, &published, &version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	id, err := publishInTransaction(ctx, tx, slug, target, actor, time.Now().Unix())
 	if err != nil {
 		return err
 	}
-	if target != nil && (target.RevisionID != draft || target.LockVersion != version) {
-		return ErrConflict
-	}
-	if published != nil && *published == draft {
-		return nil
-	}
-	now := time.Now().Unix()
-	if _, err := tx.ExecContext(ctx, `UPDATE articles SET published_revision_id = ?, published_at = ? WHERE id = ?`,
-		draft, now, articleID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at, actor_id) VALUES (?, ?, ?, ?)`,
-		articleID, draft, now, actor); err != nil {
+	if err := cancelActive(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func publishInTransaction(ctx context.Context, tx *sql.Tx, slug string, target *Publication, actor *int64, now int64) (int64, error) {
+	var articleID, draft, version int64
+	var published *int64
+	err := tx.QueryRowContext(ctx, `SELECT id, draft_revision_id, published_revision_id, lock_version FROM articles WHERE slug = ?`, slug).
+		Scan(&articleID, &draft, &published, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if target != nil && (target.RevisionID != draft || target.LockVersion != version) {
+		return 0, ErrConflict
+	}
+	if published != nil && *published == draft {
+		return articleID, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE articles SET published_revision_id = ?, published_at = ? WHERE id = ?`,
+		draft, now, articleID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO publication_events (article_id, revision_id, published_at, actor_id) VALUES (?, ?, ?, ?)`,
+		articleID, draft, now, actor); err != nil {
+		return 0, err
+	}
+	return articleID, nil
 }
 
 // UnpublishAs removes only the reviewed live revision, even when a newer draft exists.
@@ -211,6 +221,9 @@ func (s *Store) UnpublishAs(ctx context.Context, slug string, target Publication
 	if _, err := tx.ExecContext(ctx, `INSERT INTO article_withdrawals
         (article_id, revision_id, lock_version, actor_id, withdrawn_at) VALUES (?, ?, ?, ?, ?)`,
 		id, target.RevisionID, version, user.ID, time.Now().Unix()); err != nil {
+		return err
+	}
+	if err := cancelActive(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
