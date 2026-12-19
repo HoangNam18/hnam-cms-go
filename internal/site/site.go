@@ -40,7 +40,7 @@ func New(store *content.Store) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		article, err := store.GetPublished(r.Context(), r.PathValue("slug"))
 		if errors.Is(err, content.ErrNotFound) {
-			http.NotFound(w, r)
+			redirectOrNotFound(w, r, store)
 			return
 		}
 		if err != nil {
@@ -50,6 +50,21 @@ func New(store *content.Store) http.Handler {
 		render(w, pageData{Title: article.Title, Article: &article})
 	})
 	return mux
+}
+
+// A live article always wins over a redirect from the same slug. The response
+// keeps Cache-Control: no-store so a removed or changed mapping takes effect.
+func redirectOrNotFound(w http.ResponseWriter, r *http.Request, store *content.Store) {
+	target, err := store.ResolveRedirect(r.Context(), r.PathValue("slug"))
+	if errors.Is(err, content.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/articles/"+target, http.StatusMovedPermanently)
 }
 
 func render(w http.ResponseWriter, data pageData) {
