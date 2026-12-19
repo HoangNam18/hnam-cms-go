@@ -1,4 +1,4 @@
--- Redirects are additive. Creating them when missing keeps schema v5
+-- Redirects are additive. Creating them when missing keeps schema v6
 -- readable by executables that do not serve redirects.
 CREATE TABLE IF NOT EXISTS article_redirects (
     old_slug TEXT PRIMARY KEY NOT NULL,
