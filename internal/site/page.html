@@ -49,6 +49,7 @@
       {{range .Articles}}
       <li>
         <h2><a class="article-link" href="/articles/{{.Slug}}">{{.Title}}</a></h2>
+        {{if .Excerpt}}<p>{{.Excerpt}}</p>{{end}}
         <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
       </li>
       {{end}}

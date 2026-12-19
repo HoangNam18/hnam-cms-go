@@ -29,7 +29,7 @@ type pageData struct {
 func New(store *content.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		articles, err := store.ListPublished(r.Context())
+		articles, err := store.ListPublishedIndex(r.Context())
 		if err != nil {
 			serverError(w, err)
 			return
