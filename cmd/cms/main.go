@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | preview-wxr} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -51,6 +51,20 @@ func run(ctx context.Context, args []string) error {
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
+	case "preview-wxr":
+		if root.NArg() != 2 {
+			return errors.New("Usage: cms preview-wxr export.xml")
+		}
+		file, err := os.Open(root.Arg(1))
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		report, err := content.PreviewWXR(file)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
 	case "worker":
 		once := options.Bool("once", false, "process at most one due job")
 		status := options.Bool("status", false, "print publication queue status")
