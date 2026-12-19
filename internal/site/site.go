@@ -20,10 +20,11 @@ var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 }).ParseFS(pages, "page.html"))
 
 type pageData struct {
-	Preview  bool
-	Title    string
-	Articles []content.ArticleSummary
-	Article  *content.Article
+	Preview      bool
+	Title        string
+	Articles     []content.ArticleSummary
+	Article      *content.Article
+	CanonicalURL string
 }
 
 func New(store *content.Store) http.Handler {
@@ -47,7 +48,7 @@ func New(store *content.Store) http.Handler {
 			serverError(w, err)
 			return
 		}
-		render(w, pageData{Title: article.Title, Article: &article})
+		render(w, pageData{Title: article.Title, Article: &article, CanonicalURL: publicArticleURL(r, article.Slug)})
 	})
 	return mux
 }
