@@ -36,6 +36,8 @@ func New(store *content.Store) http.Handler {
 		}
 		render(w, pageData{Title: "Bài viết", Articles: articles})
 	})
+	mux.HandleFunc("GET /archive/{year}", archive(store))
+	mux.HandleFunc("GET /archive/{year}/{month}", archive(store))
 	mux.HandleFunc("GET /articles/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		article, err := store.GetPublished(r.Context(), r.PathValue("slug"))
