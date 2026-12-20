@@ -35,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-static} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -46,6 +46,18 @@ func run(ctx context.Context, args []string) error {
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
+	if command == "export-static" {
+		options := flag.NewFlagSet(command, flag.ContinueOnError)
+		output := options.String("out", "", "static export directory")
+		origin := options.String("origin", "", "canonical origin for the sitemap")
+		if err := options.Parse(root.Args()[1:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("export-static does not accept positional arguments")
+		}
+		return site.ExportStatic(ctx, *dbPath, *output, *origin)
+	}
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
 	}
