@@ -19,6 +19,7 @@ import (
 	"hnamcms/internal/admin"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
+	"hnamcms/internal/telemetry"
 )
 
 func main() {
@@ -87,7 +88,8 @@ func run(ctx context.Context, args []string) error {
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		origin := options.String("origin", "", "browser origin for administration")
-		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, store) }
+		metrics := options.String("metrics-addr", "", "optional loopback metrics address")
+		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, *metrics, store) }
 	case "draft":
 		slug := options.String("slug", "", "article slug")
 		title := options.String("title", "", "article title")
@@ -246,7 +248,7 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
 }
 
-func serve(ctx context.Context, addr, origin string, store *content.Store) error {
+func serve(ctx context.Context, addr, origin, metrics string, store *content.Store) error {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
@@ -255,6 +257,14 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	handler, err := admin.New(store, site.New(store), origin, listener.Addr())
 	if err != nil {
 		return err
+	}
+	if metrics != "" {
+		closeMetrics, err := telemetry.Listen(metrics)
+		if err != nil {
+			return err
+		}
+		defer closeMetrics()
+		handler = telemetry.Observe(handler)
 	}
 	server := &http.Server{
 		Handler:           handler,
