@@ -32,7 +32,7 @@ type pageData struct {
 }
 
 func New(store *content.Store) http.Handler {
-	return newHandler(store, "", true, page)
+	return newHandler(store, "", true)
 }
 
 func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
@@ -45,10 +45,16 @@ func NewWithPublicTemplate(store *content.Store, origin string, publicPage *temp
 			return nil, err
 		}
 	}
-	return newHandler(store, origin, false, publicPage), nil
+	handler := newHandler(store, origin, false)
+	if publicPage == page {
+		return handler, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(templateResponseWriter{ResponseWriter: w, page: publicPage}, r)
+	}), nil
 }
 
-func newHandler(store *content.Store, origin string, allowRequestHost bool, publicPage *template.Template) http.Handler {
+func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		articles, err := store.ListPublished(r.Context())
@@ -56,7 +62,7 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool, publ
 			serverError(w, err)
 			return
 		}
-		renderPage(w, pageData{Title: "Bài viết", Articles: articles}, publicPage)
+		render(w, pageData{Title: "Bài viết", Articles: articles})
 	})
 	mux.HandleFunc("GET /articles/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -69,7 +75,7 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool, publ
 			serverError(w, err)
 			return
 		}
-		renderPage(w, pageData{Title: article.Title, Article: &article}, publicPage)
+		render(w, pageData{Title: article.Title, Article: &article})
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		canonicalOrigin, ok := resolveSitemapOrigin(origin, allowRequestHost, r)
@@ -100,15 +106,15 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool, publ
 }
 
 func render(w http.ResponseWriter, data pageData) {
-	renderPage(w, data, page)
-}
-
-func renderPage(w http.ResponseWriter, data pageData, publicPage *template.Template) {
 	if !data.Preview {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	}
 	var html bytes.Buffer
+	publicPage := page
+	if override, ok := w.(templateResponseWriter); ok {
+		publicPage = override.page
+	}
 	if err := publicPage.Execute(&html, data); err != nil {
 		serverError(w, err)
 		return
