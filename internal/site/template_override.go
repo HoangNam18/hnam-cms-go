@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 )
 
@@ -48,4 +49,13 @@ func LoadPublicTemplate(directory string) (*template.Template, error) {
 		return nil, fmt.Errorf("parse public template %s: %w", name, err)
 	}
 	return override, nil
+}
+
+type templateResponseWriter struct {
+	http.ResponseWriter
+	page *template.Template
+}
+
+func (w templateResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
