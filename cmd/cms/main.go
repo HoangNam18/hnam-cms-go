@@ -37,6 +37,7 @@ func run(ctx context.Context, args []string) error {
 	root.Usage = func() {
 		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-json | import-json | export-static | db} [options]")
 		root.PrintDefaults()
+		fmt.Fprintln(root.Output(), "Use locales to view or configure site languages.")
 	}
 	if err := root.Parse(args); err != nil {
 		return err
@@ -46,6 +47,9 @@ func run(ctx context.Context, args []string) error {
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
+	if command == "locales" {
+		return manageLocales(ctx, *dbPath, root.Args()[1:])
+	}
 	if command == "db" {
 		return manageDatabase(ctx, *dbPath, root.Args()[1:])
 	}
