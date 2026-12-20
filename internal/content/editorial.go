@@ -20,6 +20,7 @@ type Block struct {
 	Kind     string `json:"kind"`
 	Runs     []Run  `json:"runs"`
 	Language string `json:"language,omitempty"`
+	Level    *int   `json:"level,omitempty"`
 }
 
 type Run struct {
@@ -48,6 +49,9 @@ func (d *Draft) validate() error {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
 			if block.Runs == nil || (block.Kind != "code" && block.Language != "") {
+				return ErrInvalid
+			}
+			if block.Level != nil && (block.Kind != "heading" || (*block.Level != 2 && *block.Level != 3)) {
 				return ErrInvalid
 			}
 			switch block.Kind {

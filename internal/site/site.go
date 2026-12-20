@@ -20,8 +20,10 @@ var pages embed.FS
 var notFoundPage string
 
 var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
-	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
-	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
+	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
+	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
+	"headingOutline": headingOutline,
+	"isHeading3":     func(b content.Block) bool { return b.Level != nil && *b.Level == 3 },
 }).ParseFS(pages, "page.html"))
 
 type pageData struct {
