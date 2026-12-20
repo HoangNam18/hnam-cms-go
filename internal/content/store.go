@@ -20,6 +20,7 @@ import (
 var scheduleSchema string
 
 const MaxBodyBytes = 1 << 20
+const schemaVersion = 6
 
 var (
 	ErrNotFound  = errors.New("article not found")
@@ -83,7 +84,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
 		return err
 	}
-	if current == 6 {
+	if current == schemaVersion {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -129,7 +130,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
 			return err
 		}
-	case 6:
+	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
