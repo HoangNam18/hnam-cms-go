@@ -54,6 +54,11 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	}
 	mux := http.NewServeMux()
 	adminui.Register(mux)
+	var publicOrigin string
+	if len(server.origins) != 0 {
+		publicOrigin = server.origins[0]
+	}
+	mux.HandleFunc("GET /robots.txt", site.Robots(publicOrigin))
 	mux.HandleFunc("GET /api/v1/articles", server.list)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/preview/{id}", server.preview)
 	mux.HandleFunc("POST /api/v1/auth/login", server.login)
@@ -72,6 +77,10 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 		public = site.WithPublicOrigin(public, server.origins[0])
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			public.ServeHTTP(w, r)
 			return
