@@ -22,9 +22,11 @@ type Block struct {
 }
 
 type Run struct {
-	Text string `json:"text"`
-	Bold bool   `json:"bold"`
-	Href string `json:"href"`
+	Text   string `json:"text"`
+	Bold   bool   `json:"bold"`
+	Href   string `json:"href"`
+	Italic bool   `json:"italic,omitempty"`
+	Code   bool   `json:"code,omitempty"`
 }
 
 type Draft struct {

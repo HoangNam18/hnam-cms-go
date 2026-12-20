@@ -110,4 +110,4 @@
   </main>
 </body>
 </html>
-{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
+{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{end}}{{if .Italic}}<em>{{end}}{{if .Code}}<code>{{end}}{{.Text}}{{if .Code}}</code>{{end}}{{if .Italic}}</em>{{end}}{{if .Bold}}</strong>{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
