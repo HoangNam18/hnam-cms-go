@@ -170,12 +170,14 @@ func readBody(path string) (string, error) {
 
 func manageUsers(ctx context.Context, path string, args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable} -username USER [-role ROLE]")
+		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable | sessions | revoke-sessions} -username USER [-role ROLE]")
 		return nil
 	}
 	action := args[0]
-	if action != "create" && action != "disable" {
-		return errors.New("user command must be create or disable")
+	switch action {
+	case "create", "disable", "sessions", "revoke-sessions":
+	default:
+		return errors.New("user command must be create, disable, sessions, or revoke-sessions")
 	}
 	options := flag.NewFlagSet(action, flag.ContinueOnError)
 	username := options.String("username", "", "username")
@@ -194,8 +196,23 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 		return err
 	}
 	defer store.Close()
-	if action == "disable" {
+	switch action {
+	case "disable":
 		return store.DisableUser(ctx, *username)
+	case "sessions":
+		expiries, err := store.SessionExpiries(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"username": *username, "count": len(expiries), "expires_at": expiries,
+		})
+	case "revoke-sessions":
+		count, err := store.RevokeSessions(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"username": *username, "revoked": count})
 	}
 	info, err := os.Stdin.Stat()
 	if err != nil {
