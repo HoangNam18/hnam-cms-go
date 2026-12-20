@@ -138,6 +138,10 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool) http
 }
 
 func render(w http.ResponseWriter, data pageData) {
+	if !data.Preview {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
 	var html bytes.Buffer
 	if err := page.Execute(&html, data); err != nil {
 		serverError(w, err)
