@@ -279,7 +279,15 @@ func serve(ctx context.Context, addr, origin, metrics string, store *content.Sto
 		return err
 	}
 	defer listener.Close()
-	handler, err := admin.New(store, site.New(store), origin, listener.Addr())
+	publicOrigin, err := site.CanonicalOrigin(origin, listener.Addr())
+	if err != nil {
+		return err
+	}
+	publicHandler, err := site.NewWithOrigin(store, publicOrigin)
+	if err != nil {
+		return err
+	}
+	handler, err := admin.New(store, publicHandler, origin, listener.Addr())
 	if err != nil {
 		return err
 	}
