@@ -15,6 +15,9 @@ import (
 //go:embed page.html
 var pages embed.FS
 
+//go:embed not-found.html
+var notFoundPage string
+
 var pageFunctions = template.FuncMap{
 	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
 	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
@@ -68,7 +71,10 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool) http
 		w.Header().Set("Cache-Control", "no-store")
 		article, err := store.GetPublished(r.Context(), r.PathValue("slug"))
 		if errors.Is(err, content.ErrNotFound) {
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(notFoundPage))
 			return
 		}
 		if err != nil {
