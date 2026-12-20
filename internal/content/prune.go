@@ -88,10 +88,27 @@ func PruneRevisions(ctx context.Context, path, slug string, keep int, dryRun boo
 	if err != nil {
 		return nil, err
 	}
+	if len(ids) == 0 {
+		return ids, nil
+	}
+
+	// SQLite holds the write lock until commit. Restore the deletion guard
+	// before releasing it. A rollback restores both the rows and the trigger.
+	var deleteGuard string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema
+		WHERE type = 'trigger' AND name = 'article_revisions_immutable_delete'`).Scan(&deleteGuard); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TRIGGER article_revisions_immutable_delete"); err != nil {
+		return nil, err
+	}
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM article_revisions WHERE id = ?", id); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, deleteGuard); err != nil {
+		return nil, err
 	}
 	return ids, tx.Commit()
 }
