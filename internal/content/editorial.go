@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 //go:embed editorial.sql
@@ -37,8 +38,23 @@ type Draft struct {
 	Blocks []Block `json:"blocks"`
 }
 
-// Accept absolute HTTP(S) links only. No credentials, control characters or HTML.
+// Absolute links are limited to HTTP(S) URLs without credentials.
 var linkPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]<>"\\]*)?$`)
+
+func validLink(href string) bool {
+	if href == "" {
+		return true
+	}
+	if len(href) > 2048 || strings.ContainsAny(href, `<>"\\`) || strings.ContainsFunc(href, func(char rune) bool {
+		return unicode.IsSpace(char) || unicode.IsControl(char)
+	}) {
+		return false
+	}
+	if strings.HasPrefix(href, "/") {
+		return !strings.HasPrefix(href, "//")
+	}
+	return linkPattern.MatchString(href)
+}
 
 const maxCodeBytes = 64 << 10
 
@@ -76,7 +92,7 @@ func (d *Draft) validate() error {
 				plain.WriteByte('\n')
 			}
 			for _, run := range block.Runs {
-				if run.Text == "" || strings.ContainsRune(run.Text, 0) || (run.Href != "" && (!linkPattern.MatchString(run.Href) || len(run.Href) > 2048)) {
+				if run.Text == "" || strings.ContainsRune(run.Text, 0) || !validLink(run.Href) {
 					return ErrInvalid
 				}
 				plain.WriteString(run.Text)
