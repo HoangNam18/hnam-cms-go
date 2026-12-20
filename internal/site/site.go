@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hnamcms/internal/content"
+	"hnamcms/internal/telemetry"
 )
 
 //go:embed page.html
@@ -161,6 +162,7 @@ func render(w http.ResponseWriter, data pageData) {
 }
 
 func serverError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	log.Printf("serve page: %v", err)
 	http.Error(w, "Không thể tải trang.", http.StatusInternalServerError)
 }

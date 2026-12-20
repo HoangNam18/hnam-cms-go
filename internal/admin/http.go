@@ -18,6 +18,7 @@ import (
 	"hnamcms/adminui"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
+	"hnamcms/internal/telemetry"
 )
 
 const cookieName = "hnam_session"
@@ -387,6 +388,7 @@ func failure(w http.ResponseWriter, status int, code string) {
 }
 
 func storeError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	switch {
 	case errors.Is(err, content.ErrUnauthorized):
 		failure(w, http.StatusUnauthorized, "authentication_required")
