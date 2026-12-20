@@ -629,6 +629,7 @@ components:
             - paragraph
             - heading
             - bullet
+            - blockquote
           runs:
             type: array
             items:
