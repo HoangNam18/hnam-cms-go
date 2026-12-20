@@ -79,6 +79,7 @@
       {{if .Blocks}}
         {{range $i,$b:=.Blocks}}
           {{if eq .Kind "bullet"}}{{if startsList $.Article.Blocks $i}}<ul>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ul>{{end}}
+          {{else if eq .Kind "blockquote"}}<blockquote><p>{{template "runs" .}}</p></blockquote>
           {{else if eq .Kind "heading"}}<h2>{{template "runs" .}}</h2>
           {{else}}<p>{{template "runs" .}}</p>{{end}}
         {{end}}
