@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
   <title>{{.Title}}</title>
+  {{if and .Article (not .Preview)}}<meta name="description" content="{{.Description}}">{{end}}
   {{if .CanonicalURL}}
   <meta property="og:type" content="article">
   <meta property="og:title" content="{{.Title}}">

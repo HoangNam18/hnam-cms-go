@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed editorial.sql
@@ -33,9 +34,10 @@ type Run struct {
 }
 
 type Draft struct {
-	Title  string  `json:"title"`
-	Body   string  `json:"body"`
-	Blocks []Block `json:"blocks"`
+	Title           string  `json:"title"`
+	Body            string  `json:"body"`
+	Blocks          []Block `json:"blocks"`
+	MetaDescription *string `json:"meta_description,omitempty"`
 }
 
 // Absolute links are limited to HTTP(S) URLs without credentials.
@@ -61,6 +63,13 @@ const maxCodeBytes = 64 << 10
 var codeLanguage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$`)
 
 func (d *Draft) validate() error {
+	if d.MetaDescription != nil {
+		description := strings.TrimSpace(*d.MetaDescription)
+		if !utf8.ValidString(description) || utf8.RuneCountInString(description) > 160 || strings.ContainsRune(description, 0) {
+			return ErrInvalid
+		}
+		d.MetaDescription = &description
+	}
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
@@ -158,8 +167,9 @@ func (s *Store) ListDrafts(ctx context.Context, state, query string, page int) (
 func (s *Store) Preview(ctx context.Context, slug string, revision int64) (Article, error) {
 	var article Article
 	var raw *string
-	err := s.db.QueryRowContext(ctx, `SELECT r.title, r.body, r.blocks FROM article_revisions r
-    JOIN articles a ON a.id=r.article_id WHERE a.slug=? AND r.id=?`, slug, revision).Scan(&article.Title, &article.Body, &raw)
+	err := s.db.QueryRowContext(ctx, `SELECT r.title, r.body, r.blocks, d.description FROM article_revisions r
+    JOIN articles a ON a.id=r.article_id LEFT JOIN revision_descriptions d ON d.revision_id=r.id WHERE a.slug=? AND r.id=?`,
+		slug, revision).Scan(&article.Title, &article.Body, &raw, &article.MetaDescription)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}

@@ -285,7 +285,7 @@ func (s *server) duplicate(w http.ResponseWriter, r *http.Request) {
 	revision, err := s.store.Preview(r.Context(), r.PathValue("slug"), input.Revision)
 	if err == nil {
 		err = s.store.Create(r.Context(), input.Slug, content.Draft{
-			Title: revision.Title, Body: revision.Body, Blocks: revision.Blocks,
+			Title: revision.Title, Body: revision.Body, Blocks: revision.Blocks, MetaDescription: revision.MetaDescription,
 		}, &user.ID)
 	}
 	if err != nil {

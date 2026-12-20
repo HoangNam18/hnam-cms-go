@@ -51,8 +51,9 @@ type ArticleSummary struct {
 
 type Article struct {
 	ArticleSummary
-	Body   string
-	Blocks []Block
+	Body            string
+	Blocks          []Block
+	MetaDescription *string
 }
 
 type Store struct {
@@ -84,7 +85,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
 	var ready bool
 	if err := db.QueryRowContext(ctx, `SELECT user_version,
-		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'article_features')
+		(SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('article_features', 'revision_descriptions')) = 2
 		FROM pragma_user_version`).Scan(&current, &ready); err != nil {
 		return err
 	}
@@ -247,10 +248,11 @@ func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) 
 	var publishedAt int64
 	var raw *string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.slug, r.title, r.body, a.published_at, r.blocks
+		SELECT a.slug, r.title, r.body, a.published_at, r.blocks, d.description
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		LEFT JOIN revision_descriptions d ON d.revision_id = r.id
 		WHERE a.slug = ?`, slug).
-		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw)
+		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw, &article.MetaDescription)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}
