@@ -25,10 +25,11 @@ var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 }).ParseFS(pages, "page.html"))
 
 type pageData struct {
-	Preview  bool
-	Title    string
-	Articles []content.ArticleSummary
-	Article  *content.Article
+	Preview      bool
+	Title        string
+	Articles     []content.ArticleSummary
+	Article      *content.Article
+	CanonicalURL string
 }
 
 func New(store *content.Store) http.Handler {
@@ -81,7 +82,7 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool) http
 			serverError(w, err)
 			return
 		}
-		render(w, pageData{Title: article.Title, Article: &article})
+		render(w, pageData{Title: article.Title, Article: &article, CanonicalURL: publicArticleURL(r, article.Slug)})
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		canonicalOrigin, ok := resolveSitemapOrigin(origin, allowRequestHost, r)

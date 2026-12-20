@@ -68,6 +68,9 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("DELETE /api/v1/articles/{slug}/schedule/{id}", server.schedule)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publication(server.store.PublishAs))
 	mux.HandleFunc("POST /api/v1/articles/{slug}/unpublish", server.publication(server.store.UnpublishAs))
+	if len(server.origins) != 0 {
+		public = site.WithPublicOrigin(public, server.origins[0])
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			public.ServeHTTP(w, r)
