@@ -79,6 +79,8 @@ func NewWithTrustedProxies(store *content.Store, public http.Handler, origin str
 	mux.HandleFunc("POST /api/v1/articles", server.create)
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
+	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions/{id}/notes", server.notes)
+	mux.HandleFunc("POST /api/v1/articles/{slug}/revisions/{id}/notes", server.notes)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/featured", server.featured)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/duplicate", server.duplicate)

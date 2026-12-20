@@ -85,7 +85,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
 	var ready bool
 	if err := db.QueryRowContext(ctx, `SELECT user_version,
-		(SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('article_features', 'revision_descriptions')) = 2
+		(SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('article_features', 'revision_descriptions', 'revision_notes')) = 3
 		FROM pragma_user_version`).Scan(&current, &ready); err != nil {
 		return err
 	}

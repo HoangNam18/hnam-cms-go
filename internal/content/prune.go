@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed prune.sql
@@ -39,7 +40,15 @@ func pruneCandidates(ctx context.Context, q revisionQuery, slug string, keep int
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.QueryContext(ctx, pruneCandidatesSQL, article, keep)
+	var hasNotes bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'revision_notes')").Scan(&hasNotes); err != nil {
+		return nil, err
+	}
+	statement := pruneCandidatesSQL
+	if hasNotes {
+		statement = strings.Replace(statement, "ORDER BY r.id;", "AND NOT EXISTS (SELECT 1 FROM revision_notes n WHERE n.revision_id = r.id) ORDER BY r.id;", 1)
+	}
+	rows, err := q.QueryContext(ctx, statement, article, keep)
 	if err != nil {
 		return nil, err
 	}
