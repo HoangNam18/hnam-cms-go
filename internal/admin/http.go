@@ -80,6 +80,7 @@ func NewWithTrustedProxies(store *content.Store, public http.Handler, origin str
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
+	mux.HandleFunc("PUT /api/v1/articles/{slug}/featured", server.featured)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/duplicate", server.duplicate)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/schedule", server.schedule)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/schedule", server.schedule)
@@ -304,6 +305,24 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, history)
+}
+
+func (s *server) featured(w http.ResponseWriter, r *http.Request) {
+	input := struct {
+		Featured *bool `json:"featured"`
+	}{}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Featured == nil {
+		failure(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	if err := s.store.SetFeatured(r.Context(), r.PathValue("slug"), token(r), *input.Featured); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) edit(w http.ResponseWriter, r *http.Request) {

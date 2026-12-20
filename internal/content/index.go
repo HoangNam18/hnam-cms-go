@@ -13,8 +13,9 @@ func (s *Store) ListPublishedIndex(ctx context.Context, limit, offset int) ([]Ar
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.slug, r.title, a.published_at, substr(r.body, 1, 512)
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		LEFT JOIN article_features f ON f.article_id = a.id
 		WHERE a.published_revision_id IS NOT NULL
-		ORDER BY a.published_at DESC, a.slug LIMIT ? OFFSET ?`, limit, offset)
+		ORDER BY (f.article_id IS NOT NULL) DESC, a.published_at DESC, a.slug LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

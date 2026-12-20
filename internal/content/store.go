@@ -82,10 +82,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+	var ready bool
+	if err := db.QueryRowContext(ctx, `SELECT user_version,
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'article_features')
+		FROM pragma_user_version`).Scan(&current, &ready); err != nil {
 		return err
 	}
-	if current == schemaVersion {
+	if current == schemaVersion && ready {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -134,6 +137,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, editorialFeatures); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

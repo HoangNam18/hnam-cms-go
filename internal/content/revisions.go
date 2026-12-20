@@ -18,6 +18,7 @@ type Revision struct {
 }
 
 type History struct {
+	Featured            bool       `json:"featured,omitempty"`
 	LockVersion         int64      `json:"lock_version"`
 	DraftRevisionID     int64      `json:"draft_revision_id"`
 	PublishedRevisionID *int64     `json:"published_revision_id"`
@@ -86,7 +87,8 @@ func (s *Store) Edit(ctx context.Context, slug string, draft Draft, version int6
 func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
 	var history History
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.lock_version, a.draft_revision_id, a.published_revision_id, r.id, r.title, r.body, r.created_at, u.username, r.blocks
+		SELECT a.lock_version, a.draft_revision_id, a.published_revision_id, r.id, r.title, r.body, r.created_at, u.username, r.blocks,
+			EXISTS(SELECT 1 FROM article_features f WHERE f.article_id = a.id)
 		FROM articles a JOIN article_revisions r ON r.article_id = a.id LEFT JOIN users u ON u.id=r.author_id WHERE a.slug = ? ORDER BY r.id DESC`, slug)
 	if err != nil {
 		return history, err
@@ -96,7 +98,7 @@ func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
 		var revision Revision
 		var raw *string
 		if err := rows.Scan(&history.LockVersion, &history.DraftRevisionID, &history.PublishedRevisionID,
-			&revision.ID, &revision.Title, &revision.Body, &revision.CreatedAt, &revision.Author, &raw); err != nil {
+			&revision.ID, &revision.Title, &revision.Body, &revision.CreatedAt, &revision.Author, &raw, &history.Featured); err != nil {
 			return History{}, err
 		}
 		revision.Blocks, err = decodeBlocks(raw)
