@@ -20,12 +20,14 @@ var pages embed.FS
 //go:embed not-found.html
 var notFoundPage string
 
-var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
+var pageFunctions = template.FuncMap{
 	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
 	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
 	"headingOutline": headingOutline,
 	"isHeading3":     func(b content.Block) bool { return b.Level != nil && *b.Level == 3 },
-}).ParseFS(pages, "page.html"))
+}
+
+var page = template.Must(template.New("page.html").Funcs(pageFunctions).ParseFS(pages, "page.html"))
 
 type pageData struct {
 	pagination
@@ -42,12 +44,22 @@ func New(store *content.Store) http.Handler {
 }
 
 func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
+	return NewWithPublicTemplate(store, origin, page)
+}
+
+func NewWithPublicTemplate(store *content.Store, origin string, publicPage *template.Template) (http.Handler, error) {
 	if origin != "" {
 		if err := ValidateOrigin(origin); err != nil {
 			return nil, err
 		}
 	}
-	return newHandler(store, origin, false), nil
+	handler := newHandler(store, origin, false)
+	if publicPage == page {
+		return handler, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(templateResponseWriter{ResponseWriter: w, page: publicPage}, r)
+	}), nil
 }
 
 func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
@@ -144,7 +156,11 @@ func render(w http.ResponseWriter, data pageData) {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	}
 	var html bytes.Buffer
-	if err := page.Execute(&html, data); err != nil {
+	publicPage := page
+	if override, ok := w.(templateResponseWriter); ok {
+		publicPage = override.page
+	}
+	if err := publicPage.Execute(&html, data); err != nil {
 		serverError(w, err)
 		return
 	}
