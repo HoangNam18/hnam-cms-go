@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -35,11 +36,16 @@ type server struct {
 	hashSlots chan struct{}
 	mu        sync.Mutex
 	attempts  map[string]attempts
+	proxies   []netip.Prefix
 }
 
 func New(store *content.Store, public http.Handler, origin string, listener net.Addr) (http.Handler, error) {
+	return NewWithTrustedProxies(store, public, origin, listener, nil)
+}
+
+func NewWithTrustedProxies(store *content.Store, public http.Handler, origin string, listener net.Addr, proxies []netip.Prefix) (http.Handler, error) {
 	public = site.ConditionalPages(public)
-	server := &server{store: store, hashSlots: make(chan struct{}, 2), attempts: make(map[string]attempts)}
+	server := &server{store: store, hashSlots: make(chan struct{}, 2), attempts: make(map[string]attempts), proxies: proxies}
 	if origin != "" {
 		parsed, err := url.Parse(origin)
 		if err != nil || parsed.User != nil || parsed.Hostname() == "" ||
@@ -194,10 +200,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
+	host := loginAddress(r, s.proxies)
 	until, ok := s.reserveAttempt(host, time.Now())
 	if !ok {
 		w.Header().Set("Retry-After", "60")

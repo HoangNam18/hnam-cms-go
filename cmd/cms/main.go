@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -112,7 +113,21 @@ func run(ctx context.Context, args []string) error {
 		origin := options.String("origin", "", "browser origin for administration")
 		metrics := options.String("metrics-addr", "", "optional loopback metrics address")
 		templates := options.String("templates-dir", "", "directory containing an optional public page.html")
-		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, *metrics, *templates, store) }
+		var proxies []netip.Prefix
+		options.Func("trusted-proxy", "CIDR of a trusted reverse proxy for login throttling (repeatable)", func(value string) error {
+			prefix, err := netip.ParsePrefix(value)
+			if err != nil {
+				return err
+			}
+			if prefix.Addr().Is4In6() {
+				return errors.New("use native IPv4 CIDR notation")
+			}
+			proxies = append(proxies, prefix.Masked())
+			return nil
+		})
+		action = func(store *content.Store) error {
+			return serve(ctx, *addr, *origin, *metrics, *templates, store, proxies)
+		}
 	case "draft":
 		slug := options.String("slug", "", "article slug")
 		title := options.String("title", "", "article title")
@@ -281,7 +296,7 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
 }
 
-func serve(ctx context.Context, addr, origin, metrics, templates string, store *content.Store) error {
+func serve(ctx context.Context, addr, origin, metrics, templates string, store *content.Store, proxies []netip.Prefix) error {
 	publicPage, err := site.LoadPublicTemplate(templates)
 	if err != nil {
 		return err
@@ -299,7 +314,7 @@ func serve(ctx context.Context, addr, origin, metrics, templates string, store *
 	if err != nil {
 		return err
 	}
-	handler, err := admin.New(store, publicHandler, origin, listener.Addr())
+	handler, err := admin.NewWithTrustedProxies(store, publicHandler, origin, listener.Addr(), proxies)
 	if err != nil {
 		return err
 	}
