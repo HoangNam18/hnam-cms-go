@@ -17,8 +17,9 @@ var editorialSchema string
 var listSQL string
 
 type Block struct {
-	Kind string `json:"kind"`
-	Runs []Run  `json:"runs"`
+	Kind     string `json:"kind"`
+	Runs     []Run  `json:"runs"`
+	Language string `json:"language,omitempty"`
 }
 
 type Run struct {
@@ -38,11 +39,15 @@ type Draft struct {
 // Accept absolute HTTP(S) links only. No credentials, control characters or HTML.
 var linkPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]<>"\\]*)?$`)
 
+const maxCodeBytes = 64 << 10
+
+var codeLanguage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$`)
+
 func (d *Draft) validate() error {
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
-			if block.Runs == nil {
+			if block.Runs == nil || (block.Kind != "code" && block.Language != "") {
 				return ErrInvalid
 			}
 			switch block.Kind {
@@ -50,6 +55,15 @@ func (d *Draft) validate() error {
 			case "divider":
 				if len(block.Runs) != 0 {
 					return ErrInvalid
+				}
+			case "code":
+				if len(block.Runs) > 1 || (block.Language != "" && !codeLanguage.MatchString(block.Language)) {
+					return ErrInvalid
+				}
+				for _, run := range block.Runs {
+					if len(run.Text) > maxCodeBytes || run.Bold || run.Italic || run.Code || run.Href != "" {
+						return ErrInvalid
+					}
 				}
 			default:
 				return ErrInvalid
