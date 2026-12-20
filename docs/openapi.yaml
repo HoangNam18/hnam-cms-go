@@ -631,6 +631,7 @@ components:
             - bullet
             - blockquote
             - ordered
+            - divider
           runs:
             type: array
             items:
@@ -639,6 +640,14 @@ components:
         - kind
         - runs
         additionalProperties: false
+        if:
+          properties:
+            kind:
+              const: divider
+        then:
+          properties:
+            runs:
+              maxItems: 0
     CreateDraft:
       type: object
       properties:
