@@ -62,6 +62,11 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("GET /api/v1/articles", server.list)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/preview/{id}", server.preview)
 	mux.HandleFunc("POST /api/v1/auth/login", server.login)
+	var atomOrigin string
+	if len(server.origins) != 0 {
+		atomOrigin = server.origins[0]
+	}
+	mux.HandleFunc("GET /feed.atom", site.Atom(store, atomOrigin))
 	mux.HandleFunc("POST /api/v1/auth/logout", server.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", server.me)
 	mux.HandleFunc("POST /api/v1/articles", server.create)
@@ -82,6 +87,10 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 			return
 		}
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if r.URL.Path == "/feed.atom" {
+				mux.ServeHTTP(w, r)
+				return
+			}
 			public.ServeHTTP(w, r)
 			return
 		}
