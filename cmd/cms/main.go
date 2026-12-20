@@ -35,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-static} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-json | export-static} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -156,6 +156,8 @@ func run(ctx context.Context, args []string) error {
 			}
 			return store.SaveDraft(ctx, *slug, *title, body, *version)
 		}
+	case "export-json":
+		// Export opens SQLite read-only after CLI validation.
 	case "revisions":
 		slug := options.String("slug", "", "article slug")
 		action = func(store *content.Store) error {
@@ -173,6 +175,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	if options.NArg() > 0 {
 		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
+	}
+	if command == "export-json" {
+		value, err := content.ExportJSON(ctx, *dbPath)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, value)
+		return err
 	}
 	openStore := content.Open
 	if command == "worker" {
