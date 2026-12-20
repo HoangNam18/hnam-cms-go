@@ -256,6 +256,12 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	case <-ctx.Done():
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		if err := server.Shutdown(ctx); err != nil {
+			return err
+		}
+		if err := store.CheckpointAfterShutdown(ctx); err != nil {
+			log.Printf("SQLite shutdown checkpoint: %v", err)
+		}
+		return nil
 	}
 }
