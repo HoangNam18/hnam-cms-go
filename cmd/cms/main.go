@@ -48,6 +48,23 @@ func run(ctx context.Context, args []string) error {
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
 	}
+	if command == "revisions" && root.NArg() > 1 && root.Arg(1) == "prune" {
+		options := flag.NewFlagSet("revisions prune", flag.ContinueOnError)
+		slug := options.String("slug", "", "article slug")
+		keep := options.Int("keep", -1, "number of newest revisions to keep")
+		dryRun := options.Bool("dry-run", false, "list candidates without writing")
+		if err := options.Parse(root.Args()[2:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("revisions prune does not accept positional arguments")
+		}
+		ids, err := content.PruneRevisions(ctx, *dbPath, *slug, *keep, *dryRun)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(ids)
+	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
