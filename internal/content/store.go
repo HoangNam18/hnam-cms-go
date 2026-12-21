@@ -16,6 +16,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+//go:embed schedules.sql
+var scheduleSchema string
+
 const MaxBodyBytes = 1 << 20
 
 var (
@@ -76,6 +79,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
+	var current int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return err
+	}
+	if current == 6 {
+		return nil
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -114,7 +124,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
@@ -177,11 +192,26 @@ func (s *Store) Publish(ctx context.Context, slug string) error {
 	return s.publish(ctx, slug, nil, nil)
 }
 
-func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+const listPublishedSQL = `
 		SELECT a.slug, r.title, a.published_at
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
-		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`
+
+// CheckReady checks that the public listing query can run. An empty store is ready.
+func (s *Store) CheckReady(ctx context.Context) error {
+	// SQLite resolves all referenced tables and columns without returning
+	// or sorting the public listing.
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL+" LIMIT 0")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	rows.Next()
+	return rows.Err()
+}
+
+func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL)
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -52,6 +52,22 @@ func run(ctx context.Context, args []string) error {
 	var action func(*content.Store) error
 	var timeouts *serverTimeouts
 	switch command {
+	case "worker":
+		once := options.Bool("once", false, "process at most one due job")
+		status := options.Bool("status", false, "print publication queue status")
+		action = func(store *content.Store) error {
+			if *status && *once {
+				return errors.New("-once and -status are mutually exclusive")
+			}
+			if *status {
+				value, err := store.QueueStatus(ctx)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(os.Stdout).Encode(value)
+			}
+			return store.RunWorker(ctx, *once)
+		}
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		origin := options.String("origin", "", "browser origin for administration")
@@ -134,7 +150,11 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	store, err := content.Open(ctx, *dbPath)
+	openStore := content.Open
+	if command == "worker" {
+		openStore = content.OpenWorker
+	}
+	store, err := openStore(ctx, *dbPath)
 	if err != nil {
 		return err
 	}
