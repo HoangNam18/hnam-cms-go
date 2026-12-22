@@ -37,6 +37,8 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
 
+For all commands, flags, output, and exit statuses, see the [CLI reference](docs/cli.md).
+
 ## Edit in a browser
 
 Create an account with the [editorial guide](docs/editorial-api.md) using the same database as the server. Open [the editor](http://127.0.0.1:8098/admin/) and sign in. The executable includes the web interface and serves it locally.
