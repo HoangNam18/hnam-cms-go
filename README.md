@@ -17,6 +17,10 @@ proxy, the [editorial API guide](docs/editorial-api.md) documents the origin
 setting and account commands. See the [deployment settings reference](docs/deployment.md)
 for service expectations and examples that use a test database.
 
+For a readiness probe, request `GET /healthz`. It returns `200` with
+`ready` when SQLite can run the public listing query, even if there are no
+published articles, or `503` with `not ready` otherwise.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:
@@ -32,6 +36,8 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 ```
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
+
+For all commands, flags, output, and exit statuses, see the [CLI reference](docs/cli.md).
 
 ## Edit in a browser
 
