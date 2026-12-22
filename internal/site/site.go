@@ -2,11 +2,13 @@ package site
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"html/template"
 	"log"
 	"net/http"
+	"time"
 
 	"hnamcms/internal/content"
 	"hnamcms/internal/telemetry"
@@ -44,6 +46,17 @@ func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
 
 func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := store.CheckReady(ctx); err != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ready\n"))
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		articles, err := store.ListPublished(r.Context())
 		if err != nil {
