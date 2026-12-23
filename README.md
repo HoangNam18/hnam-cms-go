@@ -21,6 +21,8 @@ For a readiness probe, request `GET /healthz`. It returns `200` with
 `ready` when SQLite can run the public listing query, even if there are no
 published articles, or `503` with `not ready` otherwise.
 
+SQLite is the default storage adapter. To select it explicitly, pass `--db-driver sqlite` before the subcommand. Use `--db` for the file path. Other driver names are rejected before opening a database.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:
