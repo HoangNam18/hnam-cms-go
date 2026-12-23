@@ -71,6 +71,10 @@ For an article with more than 1,000 blocks or plain-text lines, both versions ap
 
 Back up existing SQLite data and try the upgraded executable on a copy first. Schema v5 adds `article_withdrawals` to record the withdrawn live revision, account, previous lock version and time in the same transaction. Schema v4 adds the author and structured content to each new web revision. Existing accounts, sessions, publication records and plain text remain readable. Older revisions and local CLI writes have no attributed account. Restore the original backup before running an older executable.
 
+## Media metadata
+
+Media metadata is stored in a `media` table. Each record has a random 32-character hexadecimal ID that does not change, a MIME type, a storage reference relative to the media directory and alt text. The executable creates the table when it is missing without changing the schema version, so other executables that support schema v6 can still open the database. A record stays readable when its file is deleted or moved. Opening the file then reports a missing file instead of reading another path, and references cannot leave the media directory.
+
 ## Scheduled publication
 
 The existing same-origin and session rules apply. Editors can view schedule
