@@ -32,6 +32,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
+	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
 		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-json} [options]")
@@ -39,6 +40,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if err := root.Parse(args); err != nil {
 		return err
+	}
+	if *driver != "sqlite" {
+		return errors.New("unsupported database driver")
 	}
 	if root.NArg() == 0 {
 		root.Usage()
