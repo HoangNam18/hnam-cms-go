@@ -29,11 +29,16 @@ type pageData struct {
 	CanonicalURL string
 }
 
-func New(store *content.Store) http.Handler {
+type publicStore interface {
+	content.ArticleReader
+	CheckReady(context.Context) error
+}
+
+func New(store publicStore) http.Handler {
 	return newHandler(store, "", true)
 }
 
-func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
+func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
 	if origin != "" {
 		if err := ValidateOrigin(origin); err != nil {
 			return nil, err
@@ -42,7 +47,7 @@ func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
 	return newHandler(store, origin, false), nil
 }
 
-func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
+func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
