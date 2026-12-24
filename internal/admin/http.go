@@ -62,6 +62,9 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
+	mux.HandleFunc("GET /api/v1/articles/{slug}/schedule", server.schedule)
+	mux.HandleFunc("PUT /api/v1/articles/{slug}/schedule", server.schedule)
+	mux.HandleFunc("DELETE /api/v1/articles/{slug}/schedule/{id}", server.schedule)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publication(server.store.PublishAs))
 	mux.HandleFunc("POST /api/v1/articles/{slug}/unpublish", server.publication(server.store.UnpublishAs))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -380,4 +383,58 @@ func (s *server) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site.Preview(w, article)
+}
+
+func (s *server) schedule(w http.ResponseWriter, r *http.Request) {
+	user, err := s.store.SessionUser(r.Context(), token(r))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	slug := r.PathValue("slug")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		job, err := s.store.LatestSchedule(r.Context(), slug)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		respond(w, http.StatusOK, job)
+		return
+	}
+	if user.Role == "editor" {
+		storeError(w, content.ErrForbidden)
+		return
+	}
+	if r.Method == http.MethodDelete {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			storeError(w, content.ErrInvalid)
+			return
+		}
+		if err := s.store.CancelSchedule(r.Context(), slug, token(r), id); err != nil {
+			storeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var input struct {
+		Revision int64
+		Version  int64
+		RunAt    string `json:"run_at"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	due, err := time.Parse(time.RFC3339, input.RunAt)
+	if err != nil || input.Revision < 1 || input.Version < 1 {
+		storeError(w, content.ErrInvalid)
+		return
+	}
+	job, err := s.store.Schedule(r.Context(), slug, token(r), content.Publication{RevisionID: input.Revision, LockVersion: input.Version}, due)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, job)
 }

@@ -16,13 +16,16 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+//go:embed schedules.sql
+var scheduleSchema string
+
 const MaxBodyBytes = 1 << 20
 
 var (
-	ErrNotFound  = errors.New("không tìm thấy bài viết")
-	ErrDuplicate = errors.New("slug đã được sử dụng")
-	ErrConflict  = errors.New("revision hoặc phiên bản bài đã thay đổi")
-	ErrInvalid   = errors.New("dữ liệu bài viết không hợp lệ")
+	ErrNotFound  = errors.New("article not found")
+	ErrDuplicate = errors.New("slug already in use")
+	ErrConflict  = errors.New("article revision or version has changed")
+	ErrInvalid   = errors.New("invalid article data")
 	slugPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
@@ -56,7 +59,7 @@ type Store struct {
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	if path == "" {
-		return nil, errors.New("cần đường dẫn tệp SQLite")
+		return nil, errors.New("SQLite database path is required")
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -70,12 +73,23 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	if err := migrate(ctx, db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("mở cơ sở dữ liệu: %w", err)
+		return nil, fmt.Errorf("open SQLite database: %w", err)
 	}
 	return &Store{db: db}, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
+	var current int
+	var hasFeatureTables bool
+	// A database already upgraded by the scheduling worker may lack these tables.
+	if err := db.QueryRowContext(ctx, `SELECT user_version,
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
+		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
+		return err
+	}
+	if current == 6 && hasFeatureTables {
+		return nil
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -114,9 +128,17 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, withdrawalSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
-		return fmt.Errorf("phiên bản dữ liệu %d chưa được hỗ trợ", version)
+		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -131,7 +153,7 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 
 func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *int64) error {
 	if len(slug) > 120 || !slugPattern.MatchString(slug) {
-		return fmt.Errorf("%w: slug cần từ 1 đến 120 ký tự gồm chữ thường ASCII, số và dấu gạch ngang giữa các từ", ErrInvalid)
+		return fmt.Errorf("%w: slug must be 1 to 120 characters using lowercase ASCII letters, digits, and single hyphens between words", ErrInvalid)
 	}
 	if err := draft.validate(); err != nil {
 		return err
@@ -165,10 +187,10 @@ func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *in
 func validateText(title, body string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 {
-		return "", fmt.Errorf("%w: tiêu đề cần từ 1 đến 200 ký tự UTF-8", ErrInvalid)
+		return "", fmt.Errorf("%w: title must contain 1 to 200 UTF-8 characters", ErrInvalid)
 	}
 	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
-		return "", fmt.Errorf("%w: nội dung cần là văn bản UTF-8 từ 1 byte đến 1 MiB", ErrInvalid)
+		return "", fmt.Errorf("%w: body must be UTF-8 text between 1 byte and 1 MiB", ErrInvalid)
 	}
 	return title, nil
 }
@@ -177,11 +199,26 @@ func (s *Store) Publish(ctx context.Context, slug string) error {
 	return s.publish(ctx, slug, nil, nil)
 }
 
-func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+const listPublishedSQL = `
 		SELECT a.slug, r.title, a.published_at
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
-		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`
+
+// CheckReady checks that the public listing query can run. An empty store is ready.
+func (s *Store) CheckReady(ctx context.Context) error {
+	// SQLite resolves all referenced tables and columns without returning
+	// or sorting the public listing.
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL+" LIMIT 0")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	rows.Next()
+	return rows.Err()
+}
+
+func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL)
 	if err != nil {
 		return nil, err
 	}
