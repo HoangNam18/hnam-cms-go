@@ -86,6 +86,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	var ready bool
 	if err := db.QueryRowContext(ctx, `SELECT user_version,
 		(SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('article_features', 'revision_descriptions')) = 2
+		AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
 		FROM pragma_user_version`).Scan(&current, &ready); err != nil {
 		return err
 	}
@@ -138,6 +139,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, editorialFeatures); err != nil {
 		return err
