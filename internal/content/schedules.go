@@ -99,28 +99,32 @@ func (s *Store) CancelSchedule(ctx context.Context, slug, session string, id int
 const dueJob = `SELECT id FROM publication_jobs WHERE (status='pending' AND available_at<=?1) OR (status='running' AND lease_until<=?1) ORDER BY available_at,id LIMIT 1`
 const maxAttempts = 5
 
-func (s *Store) runJob(ctx context.Context, clock func() time.Time) (bool, error) {
-	now := clock().Unix()
+func (s *Store) ClaimDue(ctx context.Context, now int64) (*JobClaim, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx, dueJob, now).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var token string
 	var attempts int
 	err = s.db.QueryRowContext(ctx, `UPDATE publication_jobs SET status='running',attempts=attempts+1,lease_token=lower(hex(randomblob(16))),lease_until=?2+60 WHERE id=?1 AND ((status='pending' AND available_at<=?2) OR (status='running' AND lease_until<=?2)) RETURNING lease_token,attempts`, id, now).Scan(&token, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	err = s.executeJob(ctx, id, token, clock)
+	return &JobClaim{ID: id, Token: token, Attempts: attempts}, nil
+}
+
+func (s *Store) ProcessClaim(ctx context.Context, claim JobClaim, clock func() time.Time) error {
+	id, token, attempts := claim.ID, claim.Token, claim.Attempts
+	err := s.executeJob(ctx, id, token, clock)
 	if err == nil {
-		return true, nil
+		return nil
 	}
 	status, reason := "failed", "execution_failed"
 	delay := int64(0)
@@ -132,7 +136,7 @@ func (s *Store) runJob(ctx context.Context, clock func() time.Time) (bool, error
 		}
 	}
 	_, updateErr := s.db.ExecContext(ctx, `UPDATE publication_jobs SET status=?,last_error=?,available_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND lease_token=?`, status, reason, clock().Unix()+delay, id, token)
-	return true, errors.Join(fmt.Errorf("publication job %d: %w", id, err), updateErr)
+	return errors.Join(fmt.Errorf("publication job %d: %w", id, err), updateErr)
 }
 
 func (s *Store) executeJob(ctx context.Context, id int64, token string, clock func() time.Time) error {
@@ -204,7 +208,7 @@ func storageBusy(err error) bool {
 
 func (s *Store) RunWorker(ctx context.Context, once bool) error {
 	for retry := 0; ctx.Err() == nil; retry++ {
-		worked, err := s.runJob(ctx, time.Now)
+		worked, err := runJob(ctx, s, time.Now)
 		if once {
 			if worked || !storageBusy(err) || retry == 4 {
 				return err
