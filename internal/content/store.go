@@ -80,10 +80,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+	var hasFeatureTables bool
+	// A database already upgraded by the scheduling worker may lack these tables.
+	if err := db.QueryRowContext(ctx, `SELECT user_version,
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
+		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
 		return err
 	}
-	if current == 6 {
+	if current == 6 && hasFeatureTables {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -132,6 +136,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case 6:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -192,11 +199,26 @@ func (s *Store) Publish(ctx context.Context, slug string) error {
 	return s.publish(ctx, slug, nil, nil)
 }
 
-func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+const listPublishedSQL = `
 		SELECT a.slug, r.title, a.published_at
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
-		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`)
+		WHERE a.published_revision_id IS NOT NULL ORDER BY a.published_at DESC, a.slug`
+
+// CheckReady checks that the public listing query can run. An empty store is ready.
+func (s *Store) CheckReady(ctx context.Context) error {
+	// SQLite resolves all referenced tables and columns without returning
+	// or sorting the public listing.
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL+" LIMIT 0")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	rows.Next()
+	return rows.Err()
+}
+
+func (s *Store) ListPublished(ctx context.Context) ([]ArticleSummary, error) {
+	rows, err := s.db.QueryContext(ctx, listPublishedSQL)
 	if err != nil {
 		return nil, err
 	}

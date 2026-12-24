@@ -19,6 +19,12 @@ for service expectations and examples that use a test database.
 
 Preview a [Joomla article export](docs/joomla-preview.md) without opening SQLite.
 
+For a readiness probe, request `GET /healthz`. It returns `200` with
+`ready` when SQLite can run the public listing query, even if there are no
+published articles, or `503` with `not ready` otherwise.
+
+SQLite is the default storage adapter. To select it explicitly, pass `--db-driver sqlite` before the subcommand. Use `--db` for the file path. Other driver names are rejected before opening a database.
+
 ## Quick start
 
 Install Go 1.26 or later. From the repository root:
@@ -34,6 +40,8 @@ go run ./cmd/cms -db "$demo_dir/cms-test.db" serve
 ```
 
 Open [the published article](http://127.0.0.1:8098/articles/hello) while the demo is running.
+
+For all commands, flags, output, and exit statuses, see the [CLI reference](docs/cli.md).
 
 ## Edit in a browser
 
