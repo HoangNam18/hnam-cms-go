@@ -7,7 +7,7 @@ import (
 	"hnamcms/internal/content"
 )
 
-func archive(store *content.Store) http.HandlerFunc {
+func archive(store content.ArticleReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		period := r.PathValue("year")
 		layout := "2006"

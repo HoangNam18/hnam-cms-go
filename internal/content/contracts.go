@@ -8,6 +8,7 @@ import (
 // ArticleReader exposes only the published view of an article.
 type ArticleReader interface {
 	ListPublished(context.Context) ([]ArticleSummary, error)
+	ListPublishedBetween(context.Context, time.Time, time.Time) ([]ArticleSummary, error)
 	GetPublished(context.Context, string) (Article, error)
 }
 
