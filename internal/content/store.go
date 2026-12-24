@@ -20,6 +20,7 @@ import (
 var scheduleSchema string
 
 const MaxBodyBytes = 1 << 20
+const schemaVersion = 6
 
 var (
 	ErrNotFound  = errors.New("article not found")
@@ -45,6 +46,7 @@ type ArticleSummary struct {
 	Slug        string
 	Title       string
 	PublishedAt time.Time
+	Excerpt     string
 }
 
 type Article struct {
@@ -87,7 +89,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
 		return err
 	}
-	if current == 6 && hasFeatureTables {
+	if current == schemaVersion && hasFeatureTables {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -133,7 +135,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
 			return err
 		}
-	case 6:
+	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
@@ -152,7 +154,7 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 }
 
 func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *int64) error {
-	if len(slug) > 120 || !slugPattern.MatchString(slug) {
+	if !validSlug(slug) {
 		return fmt.Errorf("%w: slug must be 1 to 120 characters using lowercase ASCII letters, digits, and single hyphens between words", ErrInvalid)
 	}
 	if err := draft.validate(); err != nil {
@@ -182,6 +184,10 @@ func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *in
 		return err
 	}
 	return tx.Commit()
+}
+
+func validSlug(slug string) bool {
+	return len(slug) <= 120 && slugPattern.MatchString(slug)
 }
 
 func validateText(title, body string) (string, error) {

@@ -3,7 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
   <title>{{.Title}}</title>
+  {{if .CanonicalURL}}
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="{{.Title}}">
+  <meta property="og:url" content="{{.CanonicalURL}}">
+  <meta property="og:description" content="{{.Description}}">
+  <meta name="twitter:card" content="summary">
+  {{end}}
   <style>
     :root { color-scheme: light; font: 17px/1.65 system-ui, sans-serif; color: #172c29; background: #f8f7f2; }
     body { position: relative; max-width: 44rem; margin: 0 auto; padding: clamp(1.25rem, 6vw, 4rem); }
@@ -14,7 +22,6 @@
     .skip-link { position: absolute; top: -4rem; left: 1rem; z-index: 10; padding: .5rem .75rem; background: #f8f7f2; }
     .skip-link:focus { top: 1rem; }
     .article-link { display: block; }
-    @media (forced-colors: active) { a:focus, a:focus-visible { outline: 3px solid Highlight; } }
     header, li { border-bottom: 1px solid #cacfc5; padding: .8rem 0; }
     ul { padding: 0; list-style: none; }
     time { display: block; font-size: .88rem; color: #4d605b; }
@@ -23,6 +30,25 @@
     article li { border: none; padding: .15em; }
     article p, article h2, article li { white-space: pre-wrap; }
     article p:empty { min-height: 1em; }
+    @media screen and (prefers-color-scheme: dark) {
+      :root { color-scheme: dark; color: #e5f0eb; background: #14211f; }
+      a { color: #9be7d3; }
+      a:focus, a:focus-visible { outline-color: #9be7d3; }
+      .skip-link { background: #14211f; }
+      header, li { border-color: #708781; }
+      time { color: #baccc5; }
+    }
+    @media screen and (prefers-contrast: more) {
+      :root { color: CanvasText; background: Canvas; }
+      time { color: inherit; }
+      .skip-link { background: Canvas; }
+      header, li { border-color: currentColor; }
+      a { color: LinkText; }
+      a:focus, a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+    }
+    @media (forced-colors: active) {
+      a:focus, a:focus-visible { outline: 3px solid Highlight; outline-offset: 4px; }
+    }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; }
     {{if and .Article (not .Preview)}}
     @media print {
@@ -40,6 +66,7 @@
     }
     {{end}}
   </style>
+  {{if .CanonicalURL}}<script type="application/ld+json">{{.ArticleJSONLD}}</script>{{end}}
 </head>
 <body>
   <a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
@@ -50,27 +77,42 @@
       <h1>{{.Title}}</h1>
       {{if not $.Preview}}<time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>{{end}}
       {{if .Blocks}}
+        {{$outline := headingOutline .Blocks}}
+        {{if and (not $.Preview) (ge (len $outline.Links) 4)}}
+        <nav aria-label="Mục lục"><ol>{{range $outline.Links}}<li><a href="#{{.ID}}">{{.Title}}</a></li>{{end}}</ol></nav>
+        {{end}}
         {{range $i,$b:=.Blocks}}
           {{if eq .Kind "bullet"}}{{if startsList $.Article.Blocks $i}}<ul>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ul>{{end}}
-          {{else if eq .Kind "heading"}}<h2>{{template "runs" .}}</h2>
+          {{else if eq .Kind "ordered"}}{{if startsList $.Article.Blocks $i}}<ol>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ol>{{end}}
+          {{else if eq .Kind "blockquote"}}<blockquote><p>{{template "runs" .}}</p></blockquote>
+          {{else if eq .Kind "divider"}}<hr>
+          {{else if eq .Kind "code"}}<pre><code{{if .Language}} class="language-{{.Language}}"{{end}}>{{range .Runs}}{{.Text}}{{end}}</code></pre>
+          {{else if eq .Kind "heading"}}{{if isHeading3 .}}<h3 id="{{index $outline.IDs $i}}">{{template "runs" .}}</h3>{{else}}<h2 id="{{index $outline.IDs $i}}">{{template "runs" .}}</h2>{{end}}
           {{else}}<p>{{template "runs" .}}</p>{{end}}
         {{end}}
       {{else}}<p class="body">{{.Body}}</p>{{end}}
     </article>
     {{else}}
-    <h1>Bài viết</h1>
+    <h1>{{.Title}}</h1>
     {{if .Articles}}
     <ul>
       {{range .Articles}}
       <li>
         <h2><a class="article-link" href="/articles/{{.Slug}}">{{.Title}}</a></h2>
+        {{if .Excerpt}}<p>{{.Excerpt}}</p>{{end}}
         <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
       </li>
       {{end}}
     </ul>
     {{else}}<p>Chưa có bài viết được xuất bản.</p>{{end}}
     {{end}}
+    {{if or .PreviousPage .NextPage}}
+    <nav aria-label="Phân trang">
+      {{if .PreviousPage}}<a rel="prev" href="/?page={{.PreviousPage}}">Trang trước</a>{{end}}
+      {{if .NextPage}}<a rel="next" href="/?page={{.NextPage}}">Trang sau</a>{{end}}
+    </nav>
+    {{end}}
   </main>
 </body>
 </html>
-{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
+{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{end}}{{if .Italic}}<em>{{end}}{{if .Code}}<code>{{end}}{{.Text}}{{if .Code}}</code>{{end}}{{if .Italic}}</em>{{end}}{{if .Bold}}</strong>{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
