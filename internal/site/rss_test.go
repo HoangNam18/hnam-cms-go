@@ -28,7 +28,10 @@ func TestRSSPublishesOnlyPublicArticles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := site.NewWithOrigin(store, origin)
+	handler, err := site.NewWithOrigin(store, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	type item struct {
 		Title   string `xml:"title"`
 		Link    string `xml:"link"`

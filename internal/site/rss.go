@@ -29,7 +29,7 @@ type rssItem struct {
 	PubDate string `xml:"pubDate"`
 }
 
-func rssHandler(store *content.Store, origin string) http.HandlerFunc {
+func rssHandler(store content.ArticleReader, origin string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		articles, err := store.ListPublished(r.Context())
 		if err != nil {
