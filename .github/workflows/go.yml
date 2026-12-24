@@ -27,3 +27,10 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go ${{ matrix.check }} -mod=readonly ./...
+      - name: Check query equivalence on a small fixture
+        if: matrix.check == 'test'
+        working-directory: benchmarks/queries
+        run: |
+          go vet -mod=readonly ./...
+          go build -mod=readonly -o "$RUNNER_TEMP/queries" .
+          python3 run.py "$RUNNER_TEMP/queries" --rows 200 --samples 2
