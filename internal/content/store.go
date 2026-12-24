@@ -20,6 +20,7 @@ import (
 var scheduleSchema string
 
 const MaxBodyBytes = 1 << 20
+const schemaVersion = 6
 
 var (
 	ErrNotFound  = errors.New("article not found")
@@ -45,12 +46,14 @@ type ArticleSummary struct {
 	Slug        string
 	Title       string
 	PublishedAt time.Time
+	Excerpt     string
 }
 
 type Article struct {
 	ArticleSummary
-	Body   string
-	Blocks []Block
+	Body            string
+	Blocks          []Block
+	MetaDescription *string
 }
 
 type Store struct {
@@ -80,14 +83,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
-	var hasFeatureTables bool
-	// A database already upgraded by the scheduling worker may lack these tables.
+	var ready bool
 	if err := db.QueryRowContext(ctx, `SELECT user_version,
-		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
-		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
+		(SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('article_features', 'revision_descriptions')) = 2
+		AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
+		FROM pragma_user_version`).Scan(&current, &ready); err != nil {
 		return err
 	}
-	if current == 6 && hasFeatureTables {
+	if current == schemaVersion && ready {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -133,11 +136,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, scheduleSchema); err != nil {
 			return err
 		}
-	case 6:
+	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
 	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, editorialFeatures); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -152,7 +158,7 @@ func (s *Store) CreateDraft(ctx context.Context, slug, title, body string) error
 }
 
 func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *int64) error {
-	if len(slug) > 120 || !slugPattern.MatchString(slug) {
+	if !validSlug(slug) {
 		return fmt.Errorf("%w: slug must be 1 to 120 characters using lowercase ASCII letters, digits, and single hyphens between words", ErrInvalid)
 	}
 	if err := draft.validate(); err != nil {
@@ -182,6 +188,10 @@ func (s *Store) Create(ctx context.Context, slug string, draft Draft, author *in
 		return err
 	}
 	return tx.Commit()
+}
+
+func validSlug(slug string) bool {
+	return len(slug) <= 120 && slugPattern.MatchString(slug)
 }
 
 func validateText(title, body string) (string, error) {
@@ -242,10 +252,11 @@ func (s *Store) GetPublished(ctx context.Context, slug string) (Article, error) 
 	var publishedAt int64
 	var raw *string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.slug, r.title, r.body, a.published_at, r.blocks
+		SELECT a.slug, r.title, r.body, a.published_at, r.blocks, d.description
 		FROM articles a JOIN article_revisions r ON r.id = a.published_revision_id
+		LEFT JOIN revision_descriptions d ON d.revision_id = r.id
 		WHERE a.slug = ?`, slug).
-		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw)
+		Scan(&article.Slug, &article.Title, &article.Body, &publishedAt, &raw, &article.MetaDescription)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}

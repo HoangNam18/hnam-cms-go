@@ -8,6 +8,8 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed editorial.sql
@@ -17,37 +19,89 @@ var editorialSchema string
 var listSQL string
 
 type Block struct {
-	Kind string `json:"kind"`
-	Runs []Run  `json:"runs"`
+	Kind     string `json:"kind"`
+	Runs     []Run  `json:"runs"`
+	Language string `json:"language,omitempty"`
+	Level    *int   `json:"level,omitempty"`
 }
 
 type Run struct {
-	Text string `json:"text"`
-	Bold bool   `json:"bold"`
-	Href string `json:"href"`
+	Text   string `json:"text"`
+	Bold   bool   `json:"bold"`
+	Href   string `json:"href"`
+	Italic bool   `json:"italic,omitempty"`
+	Code   bool   `json:"code,omitempty"`
 }
 
 type Draft struct {
-	Title  string  `json:"title"`
-	Body   string  `json:"body"`
-	Blocks []Block `json:"blocks"`
+	Title           string  `json:"title"`
+	Body            string  `json:"body"`
+	Blocks          []Block `json:"blocks"`
+	MetaDescription *string `json:"meta_description,omitempty"`
 }
 
-// Accept absolute HTTP(S) links only. No credentials, control characters or HTML.
+// Absolute links are limited to HTTP(S) URLs without credentials.
 var linkPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]<>"\\]*)?$`)
 
+func validLink(href string) bool {
+	if href == "" {
+		return true
+	}
+	if len(href) > 2048 || strings.ContainsAny(href, `<>"\\`) || strings.ContainsFunc(href, func(char rune) bool {
+		return unicode.IsSpace(char) || unicode.IsControl(char)
+	}) {
+		return false
+	}
+	if strings.HasPrefix(href, "/") {
+		return !strings.HasPrefix(href, "//")
+	}
+	return linkPattern.MatchString(href)
+}
+
+const maxCodeBytes = 64 << 10
+
+var codeLanguage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$`)
+
 func (d *Draft) validate() error {
+	if d.MetaDescription != nil {
+		description := strings.TrimSpace(*d.MetaDescription)
+		if !utf8.ValidString(description) || utf8.RuneCountInString(description) > 160 || strings.ContainsRune(description, 0) {
+			return ErrInvalid
+		}
+		d.MetaDescription = &description
+	}
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
-			if (block.Kind != "paragraph" && block.Kind != "heading" && block.Kind != "bullet") || block.Runs == nil {
+			if block.Runs == nil || (block.Kind != "code" && block.Language != "") {
+				return ErrInvalid
+			}
+			if block.Level != nil && (block.Kind != "heading" || (*block.Level != 2 && *block.Level != 3)) {
+				return ErrInvalid
+			}
+			switch block.Kind {
+			case "paragraph", "heading", "bullet", "blockquote", "ordered":
+			case "divider":
+				if len(block.Runs) != 0 {
+					return ErrInvalid
+				}
+			case "code":
+				if len(block.Runs) > 1 || (block.Language != "" && !codeLanguage.MatchString(block.Language)) {
+					return ErrInvalid
+				}
+				for _, run := range block.Runs {
+					if len(run.Text) > maxCodeBytes || run.Bold || run.Italic || run.Code || run.Href != "" {
+						return ErrInvalid
+					}
+				}
+			default:
 				return ErrInvalid
 			}
 			if i > 0 {
 				plain.WriteByte('\n')
 			}
 			for _, run := range block.Runs {
-				if run.Text == "" || strings.ContainsRune(run.Text, 0) || (run.Href != "" && (!linkPattern.MatchString(run.Href) || len(run.Href) > 2048)) {
+				if run.Text == "" || strings.ContainsRune(run.Text, 0) || !validLink(run.Href) {
 					return ErrInvalid
 				}
 				plain.WriteString(run.Text)
@@ -113,8 +167,9 @@ func (s *Store) ListDrafts(ctx context.Context, state, query string, page int) (
 func (s *Store) Preview(ctx context.Context, slug string, revision int64) (Article, error) {
 	var article Article
 	var raw *string
-	err := s.db.QueryRowContext(ctx, `SELECT r.title, r.body, r.blocks FROM article_revisions r
-    JOIN articles a ON a.id=r.article_id WHERE a.slug=? AND r.id=?`, slug, revision).Scan(&article.Title, &article.Body, &raw)
+	err := s.db.QueryRowContext(ctx, `SELECT r.title, r.body, r.blocks, d.description FROM article_revisions r
+    JOIN articles a ON a.id=r.article_id LEFT JOIN revision_descriptions d ON d.revision_id=r.id WHERE a.slug=? AND r.id=?`,
+		slug, revision).Scan(&article.Title, &article.Body, &raw, &article.MetaDescription)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Article{}, ErrNotFound
 	}
