@@ -39,15 +39,22 @@ type pageData struct {
 	CanonicalURL string
 }
 
-func New(store *content.Store) http.Handler {
+type publicStore interface {
+	content.ArticleReader
+	ListPublishedIndex(context.Context, int, int) ([]content.ArticleSummary, error)
+	ListPublishedBetween(context.Context, time.Time, time.Time) ([]content.ArticleSummary, error)
+	CheckReady(context.Context) error
+}
+
+func New(store publicStore) http.Handler {
 	return newHandler(store, "", true)
 }
 
-func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
+func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
 	return NewWithPublicTemplate(store, origin, page)
 }
 
-func NewWithPublicTemplate(store *content.Store, origin string, publicPage *template.Template) (http.Handler, error) {
+func NewWithPublicTemplate(store publicStore, origin string, publicPage *template.Template) (http.Handler, error) {
 	if origin != "" {
 		if err := ValidateOrigin(origin); err != nil {
 			return nil, err
@@ -62,7 +69,7 @@ func NewWithPublicTemplate(store *content.Store, origin string, publicPage *temp
 	}), nil
 }
 
-func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
+func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
