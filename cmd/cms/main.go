@@ -35,8 +35,13 @@ func run(ctx context.Context, args []string) error {
 	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | preview-joomla} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
 		root.PrintDefaults()
+	}
+	usage := root.Usage
+	root.Usage = func() {
+		usage()
+		fmt.Fprintln(root.Output(), "  preview-joomla -file export.json  Preview Joomla articles without opening the database.")
 	}
 	if err := root.Parse(args); err != nil {
 		return err
@@ -51,9 +56,6 @@ func run(ctx context.Context, args []string) error {
 	command := root.Arg(0)
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
-	}
-	if command == "preview-joomla" {
-		return previewJoomla(root.Args()[1:], os.Stdout)
 	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
@@ -74,6 +76,8 @@ func run(ctx context.Context, args []string) error {
 			}
 			return store.RunWorker(ctx, *once)
 		}
+	case "preview-joomla":
+		return previewJoomla(root.Args()[1:], os.Stdout)
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		origin := options.String("origin", "", "browser origin for administration")
