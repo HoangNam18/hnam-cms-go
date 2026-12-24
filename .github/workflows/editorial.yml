@@ -36,10 +36,20 @@ jobs:
           cache: false
       - name: Compile the CMS
         run: go build -mod=readonly -o cms ./cmd/cms
+      - name: Verify public site behavior
+        env:
+          CMS_TEST_BIN: ./cms
+        run: python3 -m unittest discover -s tests -p 'test_public_*.py'
       - name: Exercise the editorial workflow
         working-directory: adminui
         env:
           CMS_BIN: ../cms
         run: npm test
+      - name: Verify public publishing and draft isolation
+        run: python3 tests/acceptance.py --go ./cms --work-dir "$RUNNER_TEMP"
       - name: Exercise scheduled publication and the SQLite worker
         run: python3 tests/scheduled_publication.py --producer ./cms --consumer ./cms --work-dir "$RUNNER_TEMP"
+      - name: Verify deterministic content export
+        env:
+          CMS_TEST_BIN: ./cms
+        run: python3 -m unittest discover -s tests -p test_export_json.py

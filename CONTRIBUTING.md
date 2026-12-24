@@ -2,7 +2,7 @@
 
 Use English for source comments, developer documentation, CLI output, logs, and errors intended for developers or operators. Keep interface translations and multilingual test data where they are needed.
 
-See [acceptance checks](tests/README.md) for CLI, HTTP and cross-runtime SQLite tests.
+See the [local development and testing guide](docs/contributing-guide.md) for setup, embedded UI checks and PR requirements, and [acceptance checks](tests/README.md) for CLI, HTTP and cross-runtime SQLite tests.
 
 Report bugs or propose features through GitHub Issues. In a pull request, describe the change, the behavior you checked, and how to reproduce it.
 
