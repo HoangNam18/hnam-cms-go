@@ -69,16 +69,26 @@ func (s *Store) SaveDraft(ctx context.Context, slug, title, body string, version
 }
 
 func (s *Store) Edit(ctx context.Context, slug string, draft Draft, version int64, author *int64) error {
-	if err := draft.validate(); err != nil {
-		return err
-	}
+	return editDraft(ctx, s, slug, draft, version, author)
+}
+
+type sqliteRevisionWriter struct{ tx *sql.Tx }
+
+func (s *Store) WithRevisionTx(ctx context.Context, write func(RevisionWriter) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := write(sqliteRevisionWriter{tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (w sqliteRevisionWriter) AppendDraft(ctx context.Context, slug string, draft Draft, version int64, author *int64) error {
 	var articleID, currentVersion int64
-	err = tx.QueryRowContext(ctx, `SELECT id, lock_version FROM articles WHERE slug = ?`, slug).Scan(&articleID, &currentVersion)
+	err := w.tx.QueryRowContext(ctx, `SELECT id, lock_version FROM articles WHERE slug = ?`, slug).Scan(&articleID, &currentVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -88,10 +98,7 @@ func (s *Store) Edit(ctx context.Context, slug string, draft Draft, version int6
 	if currentVersion != version {
 		return ErrConflict
 	}
-	if err := appendRevision(ctx, tx, articleID, draft, author, true); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return appendRevision(ctx, w.tx, articleID, draft, author, true)
 }
 
 func (s *Store) GetHistory(ctx context.Context, slug string) (History, error) {
