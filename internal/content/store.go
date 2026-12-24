@@ -81,10 +81,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	var current int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+	var hasFeatureTables bool
+	// A database already upgraded by the scheduling worker may lack these tables.
+	if err := db.QueryRowContext(ctx, `SELECT user_version,
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
+		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
 		return err
 	}
-	if current == schemaVersion {
+	if current == schemaVersion && hasFeatureTables {
 		return nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -133,6 +137,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
