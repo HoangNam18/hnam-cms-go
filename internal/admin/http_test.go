@@ -151,6 +151,7 @@ func TestJSONBodyLimitsPerEndpoint(t *testing.T) {
 
 	h := history("big")
 	publish := fmt.Sprintf(`{"revision":%d,"version":%d}`, h.DraftRevisionID, h.LockVersion)
+	send("PUT", "/api/v1/articles/big/schedule", padded(publish, maxPublicationBytes+1), 413)
 	send("POST", "/api/v1/articles/big/publish", padded(publish, maxPublicationBytes+1), 413)
 	if history("big").PublishedRevisionID != nil {
 		t.Fatal("an oversized publish request published the article")

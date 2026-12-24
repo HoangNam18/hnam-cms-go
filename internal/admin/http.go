@@ -402,7 +402,7 @@ func (s *server) schedule(w http.ResponseWriter, r *http.Request) {
 		Version  int64
 		RunAt    string `json:"run_at"`
 	}
-	if !decode(w, r, &input) {
+	if !decode(w, r, maxPublicationBytes, &input) {
 		return
 	}
 	due, err := time.Parse(time.RFC3339, input.RunAt)
