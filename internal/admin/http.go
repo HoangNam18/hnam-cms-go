@@ -157,7 +157,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		Username string
 		Password string
 	}
-	if !decode(w, r, maxLoginBytes, &input) {
+	if !decodeLimited(w, r, maxLoginBytes, &input) {
 		return
 	}
 	select {
@@ -225,7 +225,7 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		content.Draft
 		Slug string
 	}
-	if !decode(w, r, maxArticleBytes, &input) {
+	if !decodeLimited(w, r, maxArticleBytes, &input) {
 		return
 	}
 	if err := s.store.Create(r.Context(), input.Slug, input.Draft, &user.ID); err != nil {
@@ -257,7 +257,7 @@ func (s *server) edit(w http.ResponseWriter, r *http.Request) {
 		content.Draft
 		Version int64
 	}
-	if !decode(w, r, maxArticleBytes, &input) {
+	if !decodeLimited(w, r, maxArticleBytes, &input) {
 		return
 	}
 	if input.Version < 1 {
@@ -286,7 +286,7 @@ func (s *server) publication(apply func(context.Context, string, content.Publica
 			Revision int64
 			Version  int64
 		}
-		if !decode(w, r, maxPublicationBytes, &input) {
+		if !decode(w, r, &input) {
 			return
 		}
 		if input.Revision < 1 || input.Version < 1 {
@@ -402,7 +402,7 @@ func (s *server) schedule(w http.ResponseWriter, r *http.Request) {
 		Version  int64
 		RunAt    string `json:"run_at"`
 	}
-	if !decode(w, r, maxPublicationBytes, &input) {
+	if !decode(w, r, &input) {
 		return
 	}
 	due, err := time.Parse(time.RFC3339, input.RunAt)

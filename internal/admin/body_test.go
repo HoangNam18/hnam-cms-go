@@ -54,7 +54,7 @@ func TestDecodeEnforcesBodyLimit(t *testing.T) {
 			r.Header.Set("Content-Type", c.kind)
 			w := httptest.NewRecorder()
 			var input struct{ Revision, Version int64 }
-			ok := decode(w, r, limit, &input)
+			ok := decodeLimited(w, r, limit, &input)
 			if c.status == http.StatusOK {
 				if !ok || input.Revision != 1 || input.Version != 2 {
 					t.Fatalf("decode = %v, %+v, response %d %s", ok, input, w.Code, w.Body)
@@ -82,7 +82,7 @@ func TestDecodeStopsReadingOversizedBodies(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		var input struct{ Username, Password string }
-		if decode(w, r, limit, &input) || w.Code != http.StatusRequestEntityTooLarge {
+		if decodeLimited(w, r, limit, &input) || w.Code != http.StatusRequestEntityTooLarge {
 			t.Fatalf("Content-Length %d: got %d %s", declared, w.Code, w.Body)
 		}
 		if declared > limit && body.read != 0 {

@@ -17,10 +17,15 @@ const (
 	maxPublicationBytes = 4 << 10
 )
 
-// decode reads exactly one JSON object of at most limit bytes into input. It
+// decode uses the smaller limit for commands that only carry revision metadata.
+func decode(w http.ResponseWriter, r *http.Request, input any) bool {
+	return decodeLimited(w, r, maxPublicationBytes, input)
+}
+
+// decodeLimited reads exactly one JSON object of at most limit bytes into input. It
 // answers 415 for another content type and 413 for a larger body, without
 // reading past the limit, and 400 for any other invalid body.
-func decode(w http.ResponseWriter, r *http.Request, limit int64, input any) bool {
+func decodeLimited(w http.ResponseWriter, r *http.Request, limit int64, input any) bool {
 	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || kind != "application/json" {
 		failure(w, http.StatusUnsupportedMediaType, "json_required")
