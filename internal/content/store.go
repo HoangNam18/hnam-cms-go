@@ -83,7 +83,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	var hasFeatureTables bool
 	// A database already upgraded by the scheduling worker may lack these tables.
 	if err := db.QueryRowContext(ctx, `SELECT user_version,
-		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tags') AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'article_tags')
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tags') AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'article_tags') AND
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media')
 		FROM pragma_user_version`).Scan(&current, &hasFeatureTables); err != nil {
 		return err
 	}
@@ -136,6 +137,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case 6:
 	default:
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
+	}
+	if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, tagSchema); err != nil {
 		return err
