@@ -32,6 +32,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
+	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
 		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | translation | user | worker} [options]")
@@ -39,6 +40,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if err := root.Parse(args); err != nil {
 		return err
+	}
+	if *driver != "sqlite" {
+		return errors.New("unsupported database driver")
 	}
 	if root.NArg() == 0 {
 		root.Usage()
@@ -244,7 +248,15 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 		return err
 	}
 	defer listener.Close()
-	handler, err := admin.New(store, site.New(store), origin, listener.Addr())
+	publicOrigin, err := site.CanonicalOrigin(origin, listener.Addr())
+	if err != nil {
+		return err
+	}
+	publicHandler, err := site.NewWithOrigin(store, publicOrigin)
+	if err != nil {
+		return err
+	}
+	handler, err := admin.New(store, publicHandler, origin, listener.Addr())
 	if err != nil {
 		return err
 	}
