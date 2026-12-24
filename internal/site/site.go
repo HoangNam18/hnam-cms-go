@@ -2,11 +2,13 @@ package site
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"html/template"
 	"log"
 	"net/http"
+	"time"
 
 	"hnamcms/internal/content"
 )
@@ -26,8 +28,38 @@ type pageData struct {
 	Article  *content.Article
 }
 
-func New(store *content.Store) http.Handler {
+type publicStore interface {
+	content.ArticleReader
+	ResolveRedirect(context.Context, string) (string, error)
+	CheckReady(context.Context) error
+}
+
+func New(store publicStore) http.Handler {
+	return newHandler(store, "", true)
+}
+
+func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
+	if origin != "" {
+		if err := ValidateOrigin(origin); err != nil {
+			return nil, err
+		}
+	}
+	return newHandler(store, origin, false), nil
+}
+
+func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := store.CheckReady(ctx); err != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ready\n"))
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		articles, err := store.ListPublished(r.Context())
 		if err != nil {
@@ -49,12 +81,37 @@ func New(store *content.Store) http.Handler {
 		}
 		render(w, pageData{Title: article.Title, Article: &article})
 	})
+	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		canonicalOrigin, ok := resolveSitemapOrigin(origin, allowRequestHost, r)
+		if !ok {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.Error(w, "Public site origin is not configured.", http.StatusServiceUnavailable)
+			return
+		}
+		articles, err := store.ListPublished(r.Context())
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			serverError(w, err)
+			return
+		}
+		body, err := RenderSitemap(canonicalOrigin, articles)
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			serverError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(body)
+	})
 	return mux
 }
 
 // A live article always wins over a redirect from the same slug. The response
 // keeps Cache-Control: no-store so a removed or changed mapping takes effect.
-func redirectOrNotFound(w http.ResponseWriter, r *http.Request, store *content.Store) {
+func redirectOrNotFound(w http.ResponseWriter, r *http.Request, store publicStore) {
 	target, err := store.ResolveRedirect(r.Context(), r.PathValue("slug"))
 	if errors.Is(err, content.ErrNotFound) {
 		http.NotFound(w, r)
