@@ -30,6 +30,7 @@ type pageData struct {
 
 type publicStore interface {
 	content.ArticleReader
+	ResolveRedirect(context.Context, string) (string, error)
 	CheckReady(context.Context) error
 }
 
@@ -71,7 +72,7 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 		w.Header().Set("Cache-Control", "no-store")
 		article, err := store.GetPublished(r.Context(), r.PathValue("slug"))
 		if errors.Is(err, content.ErrNotFound) {
-			http.NotFound(w, r)
+			redirectOrNotFound(w, r, store)
 			return
 		}
 		if err != nil {
@@ -106,6 +107,21 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 		_, _ = w.Write(body)
 	})
 	return mux
+}
+
+// A live article always wins over a redirect from the same slug. The response
+// keeps Cache-Control: no-store so a removed or changed mapping takes effect.
+func redirectOrNotFound(w http.ResponseWriter, r *http.Request, store publicStore) {
+	target, err := store.ResolveRedirect(r.Context(), r.PathValue("slug"))
+	if errors.Is(err, content.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/articles/"+target, http.StatusMovedPermanently)
 }
 
 func render(w http.ResponseWriter, data pageData) {
