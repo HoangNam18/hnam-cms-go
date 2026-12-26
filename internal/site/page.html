@@ -48,7 +48,10 @@
     {{with .Article}}
     <article>
       <h1>{{.Title}}</h1>
-      {{if not $.Preview}}<time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>{{end}}
+      {{if not $.Preview}}
+        <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
+        <small>Khoảng {{readingMinutes .Body}} phút đọc</small>
+      {{end}}
       {{if .Blocks}}
         {{range $i,$b:=.Blocks}}
           {{if eq .Kind "bullet"}}{{if startsList $.Article.Blocks $i}}<ul>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ul>{{end}}

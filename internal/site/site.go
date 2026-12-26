@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"hnamcms/internal/content"
@@ -20,9 +21,21 @@ var pages embed.FS
 var notFoundPage string
 
 var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
-	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
-	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
+	"readingMinutes": readingMinutes,
+	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
+	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
 }).ParseFS(pages, "page.html"))
+
+// Body is the validated plain text of the blocks, including line breaks between
+// blocks but no extra spaces between runs of the same word.
+func readingMinutes(body string) int {
+	const wordsPerMinute = 200
+	words := 0
+	for range strings.FieldsSeq(body) {
+		words++
+	}
+	return (words + wordsPerMinute - 1) / wordsPerMinute
+}
 
 type pageData struct {
 	Preview  bool
