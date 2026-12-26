@@ -18,6 +18,7 @@ import (
 	"hnamcms/adminui"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
+	"hnamcms/internal/telemetry"
 )
 
 const cookieName = "hnam_session"
@@ -62,6 +63,7 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
+	mux.HandleFunc("POST /api/v1/articles/{slug}/duplicate", server.duplicate)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/schedule", server.schedule)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/schedule", server.schedule)
 	mux.HandleFunc("DELETE /api/v1/articles/{slug}/schedule/{id}", server.schedule)
@@ -237,6 +239,36 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusCreated, map[string]string{"slug": input.Slug})
 }
 
+func (s *server) duplicate(w http.ResponseWriter, r *http.Request) {
+	user, err := s.store.SessionUser(r.Context(), token(r))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	var input struct {
+		Slug     string `json:"slug"`
+		Revision int64  `json:"revision"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Revision < 1 {
+		failure(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	revision, err := s.store.Preview(r.Context(), r.PathValue("slug"), input.Revision)
+	if err == nil {
+		err = s.store.Create(r.Context(), input.Slug, content.Draft{
+			Title: revision.Title, Body: revision.Body, Blocks: revision.Blocks,
+		}, &user.ID)
+	}
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	respond(w, http.StatusCreated, map[string]string{"slug": input.Slug})
+}
+
 func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
 		return
@@ -334,6 +366,7 @@ func failure(w http.ResponseWriter, status int, code string) {
 }
 
 func storeError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	switch {
 	case errors.Is(err, content.ErrUnauthorized):
 		failure(w, http.StatusUnauthorized, "authentication_required")
