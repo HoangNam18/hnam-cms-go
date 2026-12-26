@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
   <title>{{.Title}}</title>
   <style>
     :root { color-scheme: light; font: 17px/1.65 system-ui, sans-serif; color: #172c29; background: #f8f7f2; }
@@ -64,11 +65,18 @@
       {{range .Articles}}
       <li>
         <h2><a class="article-link" href="/articles/{{.Slug}}">{{.Title}}</a></h2>
+        {{if .Excerpt}}<p>{{.Excerpt}}</p>{{end}}
         <time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>
       </li>
       {{end}}
     </ul>
     {{else}}<p>Chưa có bài viết được xuất bản.</p>{{end}}
+    {{end}}
+    {{if or .PreviousPage .NextPage}}
+    <nav aria-label="Phân trang">
+      {{if .PreviousPage}}<a rel="prev" href="/?page={{.PreviousPage}}">Trang trước</a>{{end}}
+      {{if .NextPage}}<a rel="next" href="/?page={{.NextPage}}">Trang sau</a>{{end}}
+    </nav>
     {{end}}
   </main>
 </body>
