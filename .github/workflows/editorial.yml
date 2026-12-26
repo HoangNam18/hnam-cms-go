@@ -36,6 +36,10 @@ jobs:
           cache: false
       - name: Compile the CMS
         run: go build -mod=readonly -o cms ./cmd/cms
+      - name: Verify public site behavior
+        env:
+          CMS_TEST_BIN: ./cms
+        run: python3 -m unittest discover -s tests -p 'test_public_*.py'
       - name: Exercise the editorial workflow
         working-directory: adminui
         env:
