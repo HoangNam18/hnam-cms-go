@@ -23,6 +23,8 @@ Editor, Publisher and Administrator can create, read and edit shared drafts. Onl
 
 Send `Content-Type: application/json` for requests with a body. Article endpoints use the article slug as their path identifier.
 
+Each JSON request body has a size limit: 8 KiB for login, 7 MiB for creating an article or saving a draft, and 4 KiB for publish and unpublish. A larger body returns 413 with `{"error":"payload_too_large"}`. The server stops reading at the limit, and refuses a body whose `Content-Length` is over the limit before reading it.
+
 | Method and path | JSON request | Success |
 | --- | --- | --- |
 | POST `/api/v1/auth/login` | `username`, `password` | 200 with account and session cookie |
