@@ -51,6 +51,9 @@ func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
 
 func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
+	if origin != "" {
+		mux.HandleFunc("GET /rss.xml", rssHandler(store, origin))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
