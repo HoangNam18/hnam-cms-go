@@ -126,6 +126,7 @@ func render(w http.ResponseWriter, data pageData) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", htmlETag(html.Bytes()))
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
