@@ -7,6 +7,7 @@ import (
 
 // ArticleReader exposes only the published view of an article.
 type ArticleReader interface {
+	ListPublishedIndex(context.Context) ([]ArticleSummary, error)
 	ListPublished(context.Context) ([]ArticleSummary, error)
 	GetPublished(context.Context, string) (Article, error)
 }

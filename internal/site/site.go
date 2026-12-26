@@ -63,7 +63,7 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 		_, _ = w.Write([]byte("ready\n"))
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		articles, err := store.ListPublished(r.Context())
+		articles, err := store.ListPublishedIndex(r.Context())
 		if err != nil {
 			serverError(w, err)
 			return
