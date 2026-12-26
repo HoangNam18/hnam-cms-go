@@ -87,6 +87,95 @@ async function shot(page, info, name) {
   await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true })
 }
 
+test('unsaved edits are guarded until the draft is written', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['editor'])
+  try {
+    await login(page, url, 'editor')
+    await compose(page, 'First article', 'First draft.')
+    await save(page)
+    await button(page, 'Bài viết').click()
+    await compose(page, 'Second article', 'Second draft.')
+    await save(page)
+
+    await body(page).fill('Pending changes.')
+    const discardDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const leave = button(page, 'Bài viết').click()
+    const discard = await discardDialog
+    await discard.dismiss()
+    await leave
+    expect(discard.type()).toBe('confirm')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    const unloadDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const reload = page.evaluate(() => setTimeout(() => location.reload(), 0))
+    const unload = await unloadDialog
+    await unload.dismiss()
+    await reload
+    expect(unload.type()).toBe('beforeunload')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    // Simulate the editor losing its follow-up read after the server commits the edit.
+    await page.route(url + '/api/v1/articles/second-article', (route) =>
+      route.fulfill({ status: 503, body: 'Temporarily unavailable' }), { times: 1 })
+    await button(page, 'Lưu nháp').click()
+    await check(page.getByRole('alert')).toBeVisible()
+    await check(page.getByText('Chưa lưu', { exact: true })).toHaveCount(0)
+    await check(button(page, 'Lưu nháp')).toBeDisabled()
+    await button(page, 'Tải bản mới').click()
+    await check(body(page)).toHaveText('Pending changes.')
+    await check(page.getByRole('alert')).toHaveCount(0)
+
+    const unexpected = []
+    page.on('dialog', async (dialog) => {
+      unexpected.push(dialog.type())
+      await dialog.accept()
+    })
+    await button(page, 'Bài viết').click()
+    await page.locator('.story').filter({ hasText: 'First article' }).click()
+    await check(body(page)).toHaveText('First draft.')
+    await page.reload()
+    await page.locator('.story').filter({ hasText: 'Second article' }).click()
+    await check(body(page)).toHaveText('Pending changes.')
+    expect(unexpected).toEqual([])
+  } finally {
+    await stop()
+  }
+})
+
+test('blockquote survives editing, preview and publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Quoted article', 'An attributed quote.')
+    await button(page, 'Trích dẫn').click()
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+    await save(page)
+    await open(page, 'Quoted article')
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article blockquote')).toHaveText('An attributed quote.')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/quoted-article')
+    await check(page.locator('article blockquote')).toHaveText('An attributed quote.')
+
+    const api = url + '/api/v1/articles'
+    for (const [text, extra] of [['Invalid fields', { html: '<p>unexpected</p>' }], ['x'.repeat(2 ** 20 + 1), {}]]) {
+      const response = await page.request.post(api, {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-quote', title: 'Invalid quote', body: text,
+          blocks: [{ kind: 'blockquote', runs: [{ text }], ...extra }],
+        },
+      })
+      expect(response.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
 test('publisher schedules a reviewed revision and cancels it from the article', async ({ page }, info) => {
   const { url, stop } = await start(info, ['publisher'])
   try {
