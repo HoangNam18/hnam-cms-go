@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hnamcms/internal/content"
+	"hnamcms/internal/telemetry"
 )
 
 //go:embed page.html
@@ -20,8 +21,10 @@ var pages embed.FS
 var notFoundPage string
 
 var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
-	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
-	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
+	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
+	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
+	"headingOutline": headingOutline,
+	"isHeading3":     func(b content.Block) bool { return b.Level != nil && *b.Level == 3 },
 }).ParseFS(pages, "page.html"))
 
 type pageData struct {
@@ -115,6 +118,10 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 }
 
 func render(w http.ResponseWriter, data pageData) {
+	if !data.Preview {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
 	var html bytes.Buffer
 	if err := page.Execute(&html, data); err != nil {
 		serverError(w, err)
@@ -133,6 +140,7 @@ func render(w http.ResponseWriter, data pageData) {
 }
 
 func serverError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	log.Printf("serve page: %v", err)
 	http.Error(w, "Không thể tải trang.", http.StatusInternalServerError)
 }
