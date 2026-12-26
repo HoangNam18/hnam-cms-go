@@ -50,9 +50,17 @@
       <h1>{{.Title}}</h1>
       {{if not $.Preview}}<time datetime="{{.PublishedAt.Format "2006-01-02"}}">{{.PublishedAt.Format "02/01/2006"}}</time>{{end}}
       {{if .Blocks}}
+        {{$outline := headingOutline .Blocks}}
+        {{if and (not $.Preview) (ge (len $outline.Links) 4)}}
+        <nav aria-label="Mục lục"><ol>{{range $outline.Links}}<li><a href="#{{.ID}}">{{.Title}}</a></li>{{end}}</ol></nav>
+        {{end}}
         {{range $i,$b:=.Blocks}}
           {{if eq .Kind "bullet"}}{{if startsList $.Article.Blocks $i}}<ul>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ul>{{end}}
-          {{else if eq .Kind "heading"}}<h2>{{template "runs" .}}</h2>
+          {{else if eq .Kind "ordered"}}{{if startsList $.Article.Blocks $i}}<ol>{{end}}<li>{{template "runs" .}}</li>{{if endsList $.Article.Blocks $i}}</ol>{{end}}
+          {{else if eq .Kind "blockquote"}}<blockquote><p>{{template "runs" .}}</p></blockquote>
+          {{else if eq .Kind "divider"}}<hr>
+          {{else if eq .Kind "code"}}<pre><code{{if .Language}} class="language-{{.Language}}"{{end}}>{{range .Runs}}{{.Text}}{{end}}</code></pre>
+          {{else if eq .Kind "heading"}}{{if isHeading3 .}}<h3 id="{{index $outline.IDs $i}}">{{template "runs" .}}</h3>{{else}}<h2 id="{{index $outline.IDs $i}}">{{template "runs" .}}</h2>{{end}}
           {{else}}<p>{{template "runs" .}}</p>{{end}}
         {{end}}
       {{else}}<p class="body">{{.Body}}</p>{{end}}
@@ -73,4 +81,4 @@
   </main>
 </body>
 </html>
-{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
+{{define "runs"}}{{range .Runs}}{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{end}}{{if .Bold}}<strong>{{end}}{{if .Italic}}<em>{{end}}{{if .Code}}<code>{{end}}{{.Text}}{{if .Code}}</code>{{end}}{{if .Italic}}</em>{{end}}{{if .Bold}}</strong>{{end}}{{if .Href}}</a>{{end}}{{end}}{{end}}
