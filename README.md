@@ -17,6 +17,8 @@ proxy, the [editorial API guide](docs/editorial-api.md) documents the origin
 setting and account commands. See the [deployment settings reference](docs/deployment.md)
 for service expectations and examples that use a test database.
 
+Preview a [Joomla article export](docs/joomla-preview.md) without opening SQLite.
+
 For a readiness probe, request `GET /healthz`. It returns `200` with
 `ready` when SQLite can run the public listing query, even if there are no
 published articles, or `503` with `not ready` otherwise.
