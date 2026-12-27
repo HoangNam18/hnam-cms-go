@@ -42,7 +42,6 @@ type pageData struct {
 type publicStore interface {
 	content.ArticleReader
 	ListPublishedIndex(context.Context, int, int) ([]content.ArticleSummary, error)
-	ListPublishedBetween(context.Context, time.Time, time.Time) ([]content.ArticleSummary, error)
 	CheckReady(context.Context) error
 }
 
