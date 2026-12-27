@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run check:i18n && tsc --noEmit && vite build",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "test": "playwright test --workers=1"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.19",
     "@playwright/test": "1.66.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
