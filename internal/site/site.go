@@ -16,6 +16,9 @@ import (
 //go:embed page.html
 var pages embed.FS
 
+//go:embed not-found.html
+var notFoundPage string
+
 var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
 	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
@@ -114,7 +117,10 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 func redirectOrNotFound(w http.ResponseWriter, r *http.Request, store publicStore) {
 	target, err := store.ResolveRedirect(r.Context(), r.PathValue("slug"))
 	if errors.Is(err, content.ErrNotFound) {
-		http.NotFound(w, r)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(notFoundPage))
 		return
 	}
 	if err != nil {
