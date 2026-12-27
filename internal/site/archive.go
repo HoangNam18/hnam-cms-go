@@ -3,9 +3,11 @@ package site
 import (
 	"net/http"
 	"time"
+
+	"hnamcms/internal/content"
 )
 
-func archive(store publicStore) http.HandlerFunc {
+func archive(store content.ArticleReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		period := r.PathValue("year")
 		layout := "2006"
