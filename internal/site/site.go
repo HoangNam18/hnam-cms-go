@@ -17,6 +17,9 @@ import (
 //go:embed page.html
 var pages embed.FS
 
+//go:embed not-found.html
+var notFoundPage string
+
 var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 	"readingMinutes": readingMinutes,
 	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
@@ -41,11 +44,16 @@ type pageData struct {
 	Article  *content.Article
 }
 
-func New(store *content.Store) http.Handler {
+type publicStore interface {
+	content.ArticleReader
+	CheckReady(context.Context) error
+}
+
+func New(store publicStore) http.Handler {
 	return newHandler(store, "", true)
 }
 
-func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
+func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
 	if origin != "" {
 		if err := ValidateOrigin(origin); err != nil {
 			return nil, err
@@ -54,7 +62,7 @@ func NewWithOrigin(store *content.Store, origin string) (http.Handler, error) {
 	return newHandler(store, origin, false), nil
 }
 
-func newHandler(store *content.Store, origin string, allowRequestHost bool) http.Handler {
+func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -79,7 +87,10 @@ func newHandler(store *content.Store, origin string, allowRequestHost bool) http
 		w.Header().Set("Cache-Control", "no-store")
 		article, err := store.GetPublished(r.Context(), r.PathValue("slug"))
 		if errors.Is(err, content.ErrNotFound) {
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(notFoundPage))
 			return
 		}
 		if err != nil {
