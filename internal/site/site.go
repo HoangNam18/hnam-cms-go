@@ -29,10 +29,12 @@ type pageData struct {
 	Title    string
 	Articles []content.ArticleSummary
 	Article  *content.Article
+	Tag      *content.Tag
 }
 
 type publicStore interface {
 	content.ArticleReader
+	ListPublishedByTag(context.Context, string) (content.Tag, []content.ArticleSummary, error)
 	CheckReady(context.Context) error
 }
 
@@ -85,6 +87,19 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 			return
 		}
 		render(w, pageData{Title: article.Title, Article: &article})
+	})
+	mux.HandleFunc("GET /tags/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		tag, articles, err := store.ListPublishedByTag(r.Context(), r.PathValue("slug"))
+		if errors.Is(err, content.ErrTagNotFound) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		render(w, pageData{Title: tag.Name, Articles: articles, Tag: &tag})
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		canonicalOrigin, ok := resolveSitemapOrigin(origin, allowRequestHost, r)
