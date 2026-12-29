@@ -52,6 +52,23 @@ func run(ctx context.Context, args []string) error {
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
 	}
+	if command == "revisions" && root.NArg() > 1 && root.Arg(1) == "prune" {
+		options := flag.NewFlagSet("revisions prune", flag.ContinueOnError)
+		slug := options.String("slug", "", "article slug")
+		keep := options.Int("keep", -1, "number of newest revisions to keep")
+		dryRun := options.Bool("dry-run", false, "list candidates without writing")
+		if err := options.Parse(root.Args()[2:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("revisions prune does not accept positional arguments")
+		}
+		ids, err := content.PruneRevisions(ctx, *dbPath, *slug, *keep, *dryRun)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(ids)
+	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
@@ -174,12 +191,14 @@ func readBody(path string) (string, error) {
 
 func manageUsers(ctx context.Context, path string, args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable} -username USER [-role ROLE]")
+		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable | sessions | revoke-sessions} -username USER [-role ROLE]")
 		return nil
 	}
 	action := args[0]
-	if action != "create" && action != "disable" {
-		return errors.New("user command must be create or disable")
+	switch action {
+	case "create", "disable", "sessions", "revoke-sessions":
+	default:
+		return errors.New("user command must be create, disable, sessions, or revoke-sessions")
 	}
 	options := flag.NewFlagSet(action, flag.ContinueOnError)
 	username := options.String("username", "", "username")
@@ -198,8 +217,23 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 		return err
 	}
 	defer store.Close()
-	if action == "disable" {
+	switch action {
+	case "disable":
 		return store.DisableUser(ctx, *username)
+	case "sessions":
+		expiries, err := store.SessionExpiries(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"username": *username, "count": len(expiries), "expires_at": expiries,
+		})
+	case "revoke-sessions":
+		count, err := store.RevokeSessions(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"username": *username, "revoked": count})
 	}
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -250,6 +284,12 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	case <-ctx.Done():
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		if err := server.Shutdown(ctx); err != nil {
+			return err
+		}
+		if err := store.CheckpointAfterShutdown(ctx); err != nil {
+			log.Printf("SQLite shutdown checkpoint: %v", err)
+		}
+		return nil
 	}
 }
