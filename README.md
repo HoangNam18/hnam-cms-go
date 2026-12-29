@@ -10,6 +10,7 @@ The database flag belongs before the subcommand:
 - `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
 - `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
 - `publish -slug value`: publish an existing draft.
+- `translation -slug value`: show or change the translation group of an article.
 
 The process runs in the foreground, logs to standard error and shuts down
 gracefully on SIGINT or SIGTERM. For browser administration through a reverse
@@ -52,6 +53,12 @@ Editors can write and preview saved revisions. Publishers and Administrators can
 The local `revisions -slug hello` command returns the current `lock_version`, the draft and published revision IDs, and the saved revisions. Pass that lock version to `edit -slug hello -title 'Updated title' -file article.txt -version VERSION`. Saving creates a new draft revision. Use `revisions` again to review it and then `publish -slug hello -revision ID -version VERSION` to publish that exact draft.
 
 The CLI also accepts `publish -slug hello` to publish the current draft. Use the explicit ID and version when a review must apply to a specific revision. Repeating the same successful publication keeps its original timestamp and event record.
+
+## Link translated articles
+
+Each translation is a separate article with its own slug, drafts, revisions and publication state. Set the language of the original with `translation -slug chao-mung -language vi`, then link a translation to it with `translation -slug welcome -language en -of chao-mung`. A group holds at most one article per language. Language tags such as `vi`, `en` or `pt-br` are stored in lowercase. `translation -slug welcome` prints the group as JSON, with each article's language and whether it is published. `-remove` takes an article out of its group. Linking or unlinking does not create a revision, change the lock version or publish anything.
+
+Translation links are stored in the `translation_groups` and `article_translations` tables. They are created when missing and do not change the SQLite schema version.
 
 ## Upgrade an existing SQLite database
 
