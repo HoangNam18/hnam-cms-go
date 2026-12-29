@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
-	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -159,7 +157,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		Username string
 		Password string
 	}
-	if !decode(w, r, &input) {
+	if !decodeLimited(w, r, maxLoginBytes, &input) {
 		return
 	}
 	select {
@@ -227,7 +225,7 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		content.Draft
 		Slug string
 	}
-	if !decode(w, r, &input) {
+	if !decodeLimited(w, r, maxArticleBytes, &input) {
 		return
 	}
 	if err := s.store.Create(r.Context(), input.Slug, input.Draft, &user.ID); err != nil {
@@ -259,7 +257,7 @@ func (s *server) edit(w http.ResponseWriter, r *http.Request) {
 		content.Draft
 		Version int64
 	}
-	if !decode(w, r, &input) {
+	if !decodeLimited(w, r, maxArticleBytes, &input) {
 		return
 	}
 	if input.Version < 1 {
@@ -302,25 +300,6 @@ func (s *server) publication(apply func(context.Context, string, content.Publica
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func decode(w http.ResponseWriter, r *http.Request, input any) bool {
-	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || kind != "application/json" {
-		failure(w, http.StatusUnsupportedMediaType, "json_required")
-		return false
-	}
-	limit := int64(7 << 20)
-	if r.URL.Path == "/api/v1/auth/login" {
-		limit = 8 << 10
-	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	d.DisallowUnknownFields()
-	if err := d.Decode(input); err != nil || d.Decode(new(any)) != io.EOF {
-		failure(w, http.StatusBadRequest, "invalid_input")
-		return false
-	}
-	return true
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
