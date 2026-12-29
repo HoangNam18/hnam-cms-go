@@ -86,9 +86,13 @@ it would be empty and previously published articles would return 404.
   subcommand. If the database cannot be opened or migrated, the process logs
   the error and exits with a non-zero status.
 - `serve` runs until it receives SIGINT or SIGTERM. It then stops accepting
-  connections and attempts a graceful shutdown with a 5 second timeout.
-- HTTP header read timeout is 5 seconds, write timeout is 15 seconds and idle
-  timeout is 60 seconds. These values are fixed and have no command line flags.
+  connections and attempts a graceful shutdown. Set `-shutdown-timeout`
+  to limit how long active requests can finish (default `5s`).
+- The HTTP timeouts are `-read-header-timeout` (default `5s`),
+  `-write-timeout` (default `15s`) and `-idle-timeout` (default `1m`).
+  All four flags take positive Go durations, for example
+  `cms serve -write-timeout 30s -shutdown-timeout 10s`. Invalid values
+  stop startup before the database opens or the server binds a port.
 - SQLite waits up to 5 seconds for a database lock. Avoid running several
   processes that write to the same database file at the same time.
 - The executable does not daemonize, write a pid file, read a configuration

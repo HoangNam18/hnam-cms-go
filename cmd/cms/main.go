@@ -54,6 +54,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
+	var timeouts *serverTimeouts
 	switch command {
 	case "worker":
 		once := options.Bool("once", false, "process at most one due job")
@@ -74,7 +75,8 @@ func run(ctx context.Context, args []string) error {
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		origin := options.String("origin", "", "browser origin for administration")
-		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, store) }
+		timeouts = registerTimeouts(options)
+		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, store, *timeouts) }
 	case "draft":
 		slug := options.String("slug", "", "article slug")
 		title := options.String("title", "", "article title")
@@ -147,6 +149,11 @@ func run(ctx context.Context, args []string) error {
 	if options.NArg() > 0 {
 		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
 	}
+	if timeouts != nil {
+		if err := timeouts.validate(); err != nil {
+			return err
+		}
+	}
 	openStore := content.Open
 	if command == "worker" {
 		openStore = content.OpenWorker
@@ -216,7 +223,34 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
 }
 
-func serve(ctx context.Context, addr, origin string, store *content.Store) error {
+type serverTimeouts struct {
+	readHeader, write, idle, shutdown time.Duration
+}
+
+func registerTimeouts(options *flag.FlagSet) *serverTimeouts {
+	var t serverTimeouts
+	options.DurationVar(&t.readHeader, "read-header-timeout", 5*time.Second, "time allowed to read request headers")
+	options.DurationVar(&t.write, "write-timeout", 15*time.Second, "time allowed to write a response")
+	options.DurationVar(&t.idle, "idle-timeout", time.Minute, "time to wait for the next request on an idle connection")
+	options.DurationVar(&t.shutdown, "shutdown-timeout", 5*time.Second, "time allowed for graceful shutdown")
+	return &t
+}
+
+func (t serverTimeouts) validate() error {
+	switch {
+	case t.readHeader <= 0:
+		return errors.New("-read-header-timeout must be positive")
+	case t.write <= 0:
+		return errors.New("-write-timeout must be positive")
+	case t.idle <= 0:
+		return errors.New("-idle-timeout must be positive")
+	case t.shutdown <= 0:
+		return errors.New("-shutdown-timeout must be positive")
+	}
+	return nil
+}
+
+func serve(ctx context.Context, addr, origin string, store *content.Store, timeouts serverTimeouts) error {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
@@ -236,9 +270,9 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	}
 	server := &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       time.Minute,
+		ReadHeaderTimeout: timeouts.readHeader,
+		WriteTimeout:      timeouts.write,
+		IdleTimeout:       timeouts.idle,
 	}
 	serverResult := make(chan error, 1)
 	go func() { serverResult <- server.Serve(listener) }()
@@ -248,7 +282,7 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	case err := <-serverResult:
 		return err
 	case <-ctx.Done():
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeouts.shutdown)
 		defer cancel()
 		return server.Shutdown(ctx)
 	}
