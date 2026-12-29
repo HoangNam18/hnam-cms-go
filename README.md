@@ -8,6 +8,7 @@ The database flag belongs before the subcommand:
 
 - `-db path` (default `cms.db`): SQLite database file used by all commands.
 - `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
+  The public RSS feed is available at `/rss.xml`. Feed links use the listen address by default or the configured `serve -origin https://cms.example.com` origin when served through a reverse proxy.
 - `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
 - `publish -slug value`: publish an existing draft.
 
