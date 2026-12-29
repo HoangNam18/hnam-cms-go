@@ -40,7 +40,7 @@ func (d *Draft) validate() error {
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
-			if (block.Kind != "paragraph" && block.Kind != "heading" && block.Kind != "bullet") || block.Runs == nil {
+			if (block.Kind != "paragraph" && block.Kind != "heading" && block.Kind != "bullet" && block.Kind != "blockquote" && block.Kind != "ordered") || block.Runs == nil {
 				return ErrInvalid
 			}
 			if i > 0 {
