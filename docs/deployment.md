@@ -4,7 +4,7 @@ The CMS is a single executable that runs in the foreground and stores all
 content in one SQLite database. Use Go 1.26 or later to build and run it.
 
 ```sh
-cms [-db path] {serve | draft | publish} [options]
+cms [-db path] {serve | draft | publish | db} [options]
 ```
 
 The database flag belongs before the subcommand. Subcommand options belong
@@ -24,8 +24,20 @@ account commands.
 The path may be relative or absolute. Relative paths are resolved against the
 process working directory and converted to an absolute path before opening. The
 file is created if it does not exist, and the schema is initialized on first
-open. The process needs read and write access to the database file and its
+open, except for the read-only database commands below. The process needs read and write access to the database file and its
 directory for SQLite lock and journal files.
+
+### Database commands
+
+Both commands open an existing source file read-only, without applying migrations.
+
+- `cms -db cms.db db status` shows the current and expected schema versions,
+  pending migrations, journal mode, and article and revision counts. Add
+  `-json` for machine-readable output. Version 1 predates the revisions table.
+- `cms -db cms.db db backup -out copy.db` uses SQLite `VACUUM INTO` to take
+  a consistent snapshot, then checks the copy with `PRAGMA integrity_check`.
+  The output path must not exist. Protect backups like the source database
+  because they contain the same user and session data.
 
 ### Bind address
 
