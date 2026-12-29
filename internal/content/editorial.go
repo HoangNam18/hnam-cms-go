@@ -17,14 +17,18 @@ var editorialSchema string
 var listSQL string
 
 type Block struct {
-	Kind string `json:"kind"`
-	Runs []Run  `json:"runs"`
+	Kind     string `json:"kind"`
+	Runs     []Run  `json:"runs"`
+	Language string `json:"language,omitempty"`
+	Level    *int   `json:"level,omitempty"`
 }
 
 type Run struct {
-	Text string `json:"text"`
-	Bold bool   `json:"bold"`
-	Href string `json:"href"`
+	Text   string `json:"text"`
+	Bold   bool   `json:"bold"`
+	Href   string `json:"href"`
+	Italic bool   `json:"italic,omitempty"`
+	Code   bool   `json:"code,omitempty"`
 }
 
 type Draft struct {
@@ -36,11 +40,36 @@ type Draft struct {
 // Accept absolute HTTP(S) links only. No credentials, control characters or HTML.
 var linkPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]<>"\\]*)?$`)
 
+const maxCodeBytes = 64 << 10
+
+var codeLanguage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$`)
+
 func (d *Draft) validate() error {
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
-			if (block.Kind != "paragraph" && block.Kind != "heading" && block.Kind != "bullet") || block.Runs == nil {
+			if block.Runs == nil || (block.Kind != "code" && block.Language != "") {
+				return ErrInvalid
+			}
+			if block.Level != nil && (block.Kind != "heading" || (*block.Level != 2 && *block.Level != 3)) {
+				return ErrInvalid
+			}
+			switch block.Kind {
+			case "paragraph", "heading", "bullet", "blockquote", "ordered":
+			case "divider":
+				if len(block.Runs) != 0 {
+					return ErrInvalid
+				}
+			case "code":
+				if len(block.Runs) > 1 || (block.Language != "" && !codeLanguage.MatchString(block.Language)) {
+					return ErrInvalid
+				}
+				for _, run := range block.Runs {
+					if len(run.Text) > maxCodeBytes || run.Bold || run.Italic || run.Code || run.Href != "" {
+						return ErrInvalid
+					}
+				}
+			default:
 				return ErrInvalid
 			}
 			if i > 0 {
