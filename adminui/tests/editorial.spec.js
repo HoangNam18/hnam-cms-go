@@ -87,6 +87,312 @@ async function shot(page, info, name) {
   await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true })
 }
 
+test('unsaved edits are guarded until the draft is written', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['editor'])
+  try {
+    await login(page, url, 'editor')
+    await compose(page, 'First article', 'First draft.')
+    await save(page)
+    await button(page, 'Bài viết').click()
+    await compose(page, 'Second article', 'Second draft.')
+    await save(page)
+
+    await body(page).fill('Pending changes.')
+    const discardDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const leave = button(page, 'Bài viết').click()
+    const discard = await discardDialog
+    await discard.dismiss()
+    await leave
+    expect(discard.type()).toBe('confirm')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    const unloadDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const reload = page.evaluate(() => setTimeout(() => location.reload(), 0))
+    const unload = await unloadDialog
+    await unload.dismiss()
+    await reload
+    expect(unload.type()).toBe('beforeunload')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    // Simulate the editor losing its follow-up read after the server commits the edit.
+    await page.route(url + '/api/v1/articles/second-article', (route) =>
+      route.fulfill({ status: 503, body: 'Temporarily unavailable' }), { times: 1 })
+    await button(page, 'Lưu nháp').click()
+    await check(page.getByRole('alert')).toBeVisible()
+    await check(page.getByText('Chưa lưu', { exact: true })).toHaveCount(0)
+    await check(button(page, 'Lưu nháp')).toBeDisabled()
+    await button(page, 'Tải bản mới').click()
+    await check(body(page)).toHaveText('Pending changes.')
+    await check(page.getByRole('alert')).toHaveCount(0)
+
+    const unexpected = []
+    page.on('dialog', async (dialog) => {
+      unexpected.push(dialog.type())
+      await dialog.accept()
+    })
+    await button(page, 'Bài viết').click()
+    await page.locator('.story').filter({ hasText: 'First article' }).click()
+    await check(body(page)).toHaveText('First draft.')
+    await page.reload()
+    await page.locator('.story').filter({ hasText: 'Second article' }).click()
+    await check(body(page)).toHaveText('Pending changes.')
+    expect(unexpected).toEqual([])
+  } finally {
+    await stop()
+  }
+})
+
+test('blockquote survives editing, preview and publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Quoted article', 'An attributed quote.')
+    await button(page, 'Trích dẫn').click()
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+    await save(page)
+    await open(page, 'Quoted article')
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article blockquote')).toHaveText('An attributed quote.')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/quoted-article')
+    await check(page.locator('article blockquote')).toHaveText('An attributed quote.')
+
+    const api = url + '/api/v1/articles'
+    for (const [text, extra] of [['Invalid fields', { html: '<p>unexpected</p>' }], ['x'.repeat(2 ** 20 + 1), {}]]) {
+      const response = await page.request.post(api, {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-quote', title: 'Invalid quote', body: text,
+          blocks: [{ kind: 'blockquote', runs: [{ text }], ...extra }],
+        },
+      })
+      expect(response.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('numbered and bulleted lists remain separate after publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'List article', 'First item')
+    const editor = body(page)
+    await editor.press('End')
+    await button(page, 'Danh sách đánh số').click()
+    await editor.press('Enter')
+    await page.keyboard.insertText('Second item')
+    await editor.press('Enter')
+    await editor.press('Enter')
+    await page.keyboard.insertText('Bullet item')
+    await button(page, 'Danh sách').click()
+    await check(editor.locator('ol > li')).toHaveText(['First item', 'Second item'])
+    await check(editor.locator('ul > li')).toHaveText(['Bullet item'])
+    await save(page)
+
+    await open(page, 'List article')
+    await check(editor.locator('ol > li')).toHaveText(['First item', 'Second item'])
+    await check(editor.locator('ul > li')).toHaveText(['Bullet item'])
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article ol > li')).toHaveText(['First item', 'Second item'])
+    await check(preview(page).locator('article ol + ul > li')).toHaveText(['Bullet item'])
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/list-article')
+    await check(page.locator('article > ol')).toHaveCount(1)
+    await check(page.locator('article ol > li')).toHaveText(['First item', 'Second item'])
+    await check(page.locator('article ol + ul > li')).toHaveText(['Bullet item'])
+  } finally {
+    await stop()
+  }
+})
+
+test('divider round-trips without a text payload', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Divider article', 'Above the divider')
+    await body(page).press('End')
+    await button(page, 'Đường phân cách').click()
+    await page.keyboard.insertText('Below the divider')
+    await check(body(page).locator('p + hr + p')).toHaveText('Below the divider')
+    await save(page)
+
+    const api = url + '/api/v1/articles'
+    const saved = await (await page.request.get(api + '/divider-article')).json()
+    const draft = saved.revisions.find((revision) => revision.id === saved.draft_revision_id)
+    expect(draft.blocks.find((block) => block.kind === 'divider')).toEqual({ kind: 'divider', runs: [] })
+    await open(page, 'Divider article')
+    await check(body(page).locator('p + hr + p')).toHaveText('Below the divider')
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article hr + p')).toHaveText('Below the divider')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/divider-article')
+    await check(page.locator('article hr + p')).toHaveText('Below the divider')
+
+    for (const invalid of [{ runs: [{ text: 'Unexpected' }] }, { runs: [], extra: 'unexpected' }, {}]) {
+      const response = await page.request.post(api, {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-divider', title: 'Invalid divider', body: 'Body\n' + (invalid.runs?.[0]?.text ?? ''),
+          blocks: [{ kind: 'paragraph', runs: [{ text: 'Body' }] }, { kind: 'divider', ...invalid }],
+        },
+      })
+      expect(response.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('inline marks and links survive draft save and publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Inline marks', '<literal>')
+    await body(page).press('ControlOrMeta+a')
+    await button(page, 'In đậm').click()
+    await button(page, 'In nghiêng').click()
+    await button(page, 'Mã nội dòng').click()
+    await button(page, 'Liên kết').click()
+    await page.getByLabel('Địa chỉ liên kết').fill('https://example.org/reference')
+    await button(page, 'Áp dụng').click()
+    await save(page)
+    await open(page, 'Inline marks')
+    await check(body(page).locator('code')).toHaveText('<literal>')
+    await button(page, 'Xuất bản').click()
+    const selector = 'article a[href="https://example.org/reference"] strong em code'
+    await check(preview(page).locator(selector)).toHaveText('<literal>')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/inline-marks')
+    await check(page.locator(selector)).toHaveText('<literal>')
+  } finally {
+    await stop()
+  }
+})
+
+test('fenced code preserves literal text and a validated language', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Code example', '')
+    await button(page, 'Khối mã').click()
+    await page.keyboard.insertText('<span>{{ literal }}</span>')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('  second line')
+    await page.getByLabel('Ngôn ngữ mã').fill('ts')
+    await save(page)
+    await open(page, 'Code example')
+    await check(body(page).locator('pre code')).toHaveText('<span>{{ literal }}</span> second line')
+    await button(page, 'Xuất bản').click()
+    const code = 'article pre code.language-ts'
+    expect(await preview(page).locator(code).textContent()).toBe('<span>{{ literal }}</span>\n  second line')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/code-example')
+    expect(await page.locator(code).textContent()).toBe('<span>{{ literal }}</span>\n  second line')
+    await check(page.locator(code + ' span')).toHaveCount(0)
+
+    for (const [text, language] of [['Example', 'not a tag'], ['x'.repeat(65537), 'text']]) {
+      const reply = await page.request.post(url + '/api/v1/articles', {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-code', title: 'Invalid code', body: text,
+          blocks: [{ kind: 'code', language, runs: [{ text }] }],
+        },
+      })
+      expect(reply.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('heading levels, unique anchors and a public outline round-trip', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Article outline', 'Section')
+    await button(page, 'Tiêu đề phụ').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section')
+    await button(page, 'Tiêu đề cấp 3').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section-2')
+    await button(page, 'Tiêu đề phụ').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section')
+    await button(page, 'Tiêu đề phụ').click()
+    await save(page)
+    await open(page, 'Article outline')
+    await check(body(page).locator('h3')).toHaveText('Section')
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('h3#section-2')).toHaveText('Section')
+    await check(preview(page).getByRole('navigation', { name: 'Mục lục' })).toHaveCount(0)
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/article-outline')
+    const headings = page.locator('article h2, article h3')
+    expect(await headings.evaluateAll((nodes) => nodes.map((node) => node.id))).toEqual([
+      'section', 'section-2', 'section-2-2', 'section-3',
+    ])
+    const links = page.getByRole('navigation', { name: 'Mục lục' }).getByRole('link')
+    expect(await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href'))))
+      .toEqual(['#section', '#section-2', '#section-2-2', '#section-3'])
+    const result = await page.request.post(url + '/api/v1/articles', {
+      headers: { Origin: url },
+      data: { slug: 'bad-heading', title: 'Invalid heading', body: 'Heading',
+        blocks: [{ kind: 'heading', level: 4, runs: [{ text: 'Heading' }] }] },
+    })
+    expect(result.status()).toBe(400)
+  } finally {
+    await stop()
+  }
+})
+
+test('editorial dialogs and conflicts leave keyboard focus usable', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await button(page, 'Viết bài').press('Enter')
+    await check(title(page)).toBeFocused()
+    await title(page).fill('Keyboard focus')
+    await body(page).fill('Draft text')
+    await save(page)
+
+    const opened = button(page, 'Xem trước')
+    await opened.press('Enter')
+    await check(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await check(opened).toBeFocused()
+
+    await button(page, 'EN').click()
+    await check(button(page, 'Italic')).toBeVisible()
+    await check(button(page, 'Code block')).toBeVisible()
+    await button(page, 'VI').click()
+    await body(page).fill('A competing change')
+    await page.route(url + '/api/v1/articles/keyboard-focus/draft', (route) =>
+      route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"conflict"}' }),
+    { times: 1 })
+    await button(page, 'Lưu nháp').press('Enter')
+    await check(page.getByRole('alert')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await check(button(page, 'Tải bản mới')).toBeFocused()
+    await check(body(page)).toHaveText('A competing change')
+  } finally {
+    await stop()
+  }
+})
+
 test('publisher schedules a reviewed revision and cancels it from the article', async ({ page }, info) => {
   const { url, stop } = await start(info, ['publisher'])
   try {
