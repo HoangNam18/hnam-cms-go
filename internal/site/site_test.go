@@ -308,3 +308,69 @@ func TestPublicRoutesCacheHeadersAndHEAD(t *testing.T) {
 		}
 	})
 }
+
+func TestPublicRoutesRejectUnsupportedMethods(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "cms.db")
+	store, err := content.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	const slug = "published-article"
+	if err := store.CreateDraft(ctx, slug, "Published article", "Article body."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Publish(ctx, slug); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	observer, err := raw.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+
+	// The version on one SQLite connection changes when another connection
+	// commits. Keep the same observer connection across all requests.
+	dataVersion := func(t *testing.T) int64 {
+		t.Helper()
+		var version int64
+		if err := observer.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	before := dataVersion(t)
+
+	server := httptest.NewServer(site.New(store))
+	defer server.Close()
+	for _, route := range []struct {
+		name string
+		path string
+	}{
+		{name: "index", path: "/"},
+		{name: "published article", path: "/articles/" + slug},
+	} {
+		for _, method := range []string{http.MethodPut, http.MethodDelete, http.MethodPost} {
+			t.Run(route.name+"/"+method, func(t *testing.T) {
+				response, body := realRequest(t, server, method, route.path)
+				if response.StatusCode != http.StatusMethodNotAllowed {
+					t.Fatalf("status = %d, want %d; body = %q", response.StatusCode, http.StatusMethodNotAllowed, body)
+				}
+				if got := response.Header.Get("Allow"); got != "GET, HEAD" {
+					t.Fatalf("Allow = %q, want %q", got, "GET, HEAD")
+				}
+				if got := dataVersion(t); got != before {
+					t.Fatalf("SQLite data version = %d, want unchanged %d", got, before)
+				}
+			})
+		}
+	}
+}
