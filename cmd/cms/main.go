@@ -30,6 +30,10 @@ func main() {
 	}
 }
 
+func printWXRUsage(w io.Writer) {
+	fmt.Fprintln(w, "  preview-wxr export.xml  Preview WordPress posts without opening the database.")
+}
+
 func run(ctx context.Context, args []string) error {
 	root := flag.NewFlagSet("cms", flag.ContinueOnError)
 	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
@@ -39,6 +43,9 @@ func run(ctx context.Context, args []string) error {
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printWXRUsage(root.Output())
+		}
 		return err
 	}
 	if *driver != "sqlite" {
@@ -46,6 +53,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	if root.NArg() == 0 {
 		root.Usage()
+		printWXRUsage(root.Output())
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
@@ -55,6 +63,20 @@ func run(ctx context.Context, args []string) error {
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
 	switch command {
+	case "preview-wxr":
+		if root.NArg() != 2 {
+			return errors.New("Usage: cms preview-wxr export.xml")
+		}
+		file, err := os.Open(root.Arg(1))
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		report, err := content.PreviewWXR(file)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
 	case "worker":
 		once := options.Bool("once", false, "process at most one due job")
 		status := options.Bool("status", false, "print publication queue status")
