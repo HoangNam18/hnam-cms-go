@@ -37,6 +37,7 @@ type server struct {
 }
 
 func New(store *content.Store, public http.Handler, origin string, listener net.Addr) (http.Handler, error) {
+	public = site.ConditionalPages(public)
 	server := &server{store: store, hashSlots: make(chan struct{}, 2), attempts: make(map[string]attempts)}
 	if origin != "" {
 		parsed, err := url.Parse(origin)
