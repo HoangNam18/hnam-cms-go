@@ -1,6 +1,7 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -33,6 +34,13 @@ func passwordHash(password, salt []byte) []byte {
 	return argon2.IDKey(password, salt, 2, 19*1024, 1, 32)
 }
 
+func validateProvisionedPassword(password []byte) error {
+	if len(password) > 1024 || !utf8.Valid(password) || utf8.RuneCount(password) < 12 || len(bytes.TrimSpace(password)) == 0 {
+		return errors.New("password must contain at least 12 Unicode characters, include a non-whitespace character, and use at most 1024 UTF-8 bytes")
+	}
+	return nil
+}
+
 func (s *Store) CreateUser(ctx context.Context, username, role string, password []byte) error {
 	if !usernamePattern.MatchString(username) {
 		return errors.New("username must have 1–64 lowercase ASCII letters, digits, hyphens or underscores and start with a letter or digit")
@@ -40,8 +48,8 @@ func (s *Store) CreateUser(ctx context.Context, username, role string, password 
 	if role != "editor" && role != "publisher" && role != "administrator" {
 		return errors.New("role must be editor, publisher, or administrator")
 	}
-	if len(password) < 12 || len(password) > 1024 || !utf8.Valid(password) {
-		return errors.New("password must have 12–1024 bytes of UTF-8")
+	if err := validateProvisionedPassword(password); err != nil {
+		return err
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
