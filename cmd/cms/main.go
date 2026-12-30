@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,7 +36,7 @@ func run(ctx context.Context, args []string) error {
 	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | tag | user | worker} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -51,6 +52,9 @@ func run(ctx context.Context, args []string) error {
 	command := root.Arg(0)
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
+	}
+	if command == "tag" {
+		return manageTags(ctx, *dbPath, root.Args()[1:])
 	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
@@ -214,6 +218,73 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 	}
 	defer clear(password)
 	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
+}
+
+func manageTags(ctx context.Context, path string, args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(os.Stdout, "Usage: cms tag {create -slug TAG -name NAME | set -article SLUG -tags TAG,TAG | list [-article SLUG]}")
+		return nil
+	}
+	action := args[0]
+	options := flag.NewFlagSet(action, flag.ContinueOnError)
+	var run func(*content.Store) error
+	switch action {
+	case "create":
+		slug := options.String("slug", "", "tag slug")
+		name := options.String("name", "", "tag name")
+		run = func(store *content.Store) error {
+			if err := store.CreateTag(ctx, *slug, *name); err != nil {
+				return err
+			}
+			fmt.Printf("Created tag %s\n", *slug)
+			return nil
+		}
+	case "set":
+		article := options.String("article", "", "article slug")
+		list := options.String("tags", "", "comma-separated tag slugs; empty removes all tags")
+		run = func(store *content.Store) error {
+			var tags []string
+			for _, tag := range strings.Split(*list, ",") {
+				if tag = strings.TrimSpace(tag); tag != "" {
+					tags = append(tags, tag)
+				}
+			}
+			if err := store.SetArticleTags(ctx, *article, tags); err != nil {
+				return err
+			}
+			fmt.Printf("Updated tags on %s\n", *article)
+			return nil
+		}
+	case "list":
+		article := options.String("article", "", "list the tags of this article instead of all tags")
+		run = func(store *content.Store) error {
+			var tags []content.Tag
+			var err error
+			if *article == "" {
+				tags, err = store.ListTags(ctx)
+			} else {
+				tags, err = store.ArticleTags(ctx, *article)
+			}
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(tags)
+		}
+	default:
+		return errors.New("tag command must be create, set or list")
+	}
+	if err := options.Parse(args[1:]); err != nil {
+		return err
+	}
+	if options.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
+	}
+	store, err := content.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return run(store)
 }
 
 func serve(ctx context.Context, addr, origin string, store *content.Store) error {

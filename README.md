@@ -10,6 +10,7 @@ The database flag belongs before the subcommand:
 - `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
 - `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
 - `publish -slug value`: publish an existing draft.
+- `tag create`, `tag set` and `tag list`: manage reusable tags and attach them to articles.
 
 The process runs in the foreground, logs to standard error and shuts down
 gracefully on SIGINT or SIGTERM. For browser administration through a reverse
@@ -52,6 +53,12 @@ Editors can write and preview saved revisions. Publishers and Administrators can
 The local `revisions -slug hello` command returns the current `lock_version`, the draft and published revision IDs, and the saved revisions. Pass that lock version to `edit -slug hello -title 'Updated title' -file article.txt -version VERSION`. Saving creates a new draft revision. Use `revisions` again to review it and then `publish -slug hello -revision ID -version VERSION` to publish that exact draft.
 
 The CLI also accepts `publish -slug hello` to publish the current draft. Use the explicit ID and version when a review must apply to a specific revision. Repeating the same successful publication keeps its original timestamp and event record.
+
+## Tag articles
+
+Create a tag once with `tag create -slug travel -name 'Travel'`, then attach any number of tags to an article with `tag set -article hello -tags travel,food`. `tag set` replaces the article's tags, and an empty `-tags` value removes them. `tag list` prints all tags as JSON, and `tag list -article hello` prints the tags of one article. Tags belong to the article, not to a revision, so changing them neither creates a revision nor publishes a draft. `/tags/travel` lists the published articles with that tag, newest first. Drafts and withdrawn articles are not listed, and an unknown tag returns 404.
+
+Tags are stored in the `tags` and `article_tags` tables. They are created when missing and do not change the SQLite schema version.
 
 ## Upgrade an existing SQLite database
 
