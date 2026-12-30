@@ -27,6 +27,13 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go ${{ matrix.check }} -mod=readonly ./...
+      - name: Verify concurrent editorial isolation
+        if: matrix.check == 'test'
+        env:
+          CMS_TEST_BIN: ./cms
+        run: |
+          go build -mod=readonly -o cms ./cmd/cms
+          python3 -m unittest discover -s tests -p test_concurrent_editorial.py
       - name: Check query equivalence on a small fixture
         if: matrix.check == 'test'
         working-directory: benchmarks/queries
