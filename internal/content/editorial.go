@@ -40,7 +40,16 @@ func (d *Draft) validate() error {
 	if d.Blocks != nil {
 		var plain strings.Builder
 		for i, block := range d.Blocks {
-			if (block.Kind != "paragraph" && block.Kind != "heading" && block.Kind != "bullet") || block.Runs == nil {
+			if block.Runs == nil {
+				return ErrInvalid
+			}
+			switch block.Kind {
+			case "paragraph", "heading", "bullet", "blockquote", "ordered":
+			case "divider":
+				if len(block.Runs) != 0 {
+					return ErrInvalid
+				}
+			default:
 				return ErrInvalid
 			}
 			if i > 0 {
