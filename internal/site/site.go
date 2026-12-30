@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hnamcms/internal/content"
+	"hnamcms/internal/telemetry"
 )
 
 //go:embed page.html
@@ -19,10 +20,14 @@ var pages embed.FS
 //go:embed not-found.html
 var notFoundPage string
 
-var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
-	"startsList": func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != "bullet" },
-	"endsList":   func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != "bullet" },
-}).ParseFS(pages, "page.html"))
+var pageFunctions = template.FuncMap{
+	"startsList":     func(b []content.Block, i int) bool { return i == 0 || b[i-1].Kind != b[i].Kind },
+	"endsList":       func(b []content.Block, i int) bool { return i == len(b)-1 || b[i+1].Kind != b[i].Kind },
+	"headingOutline": headingOutline,
+	"isHeading3":     func(b content.Block) bool { return b.Level != nil && *b.Level == 3 },
+}
+
+var page = template.Must(template.New("page.html").Funcs(pageFunctions).ParseFS(pages, "page.html"))
 
 type pageData struct {
 	Preview  bool
@@ -41,12 +46,22 @@ func New(store publicStore) http.Handler {
 }
 
 func NewWithOrigin(store publicStore, origin string) (http.Handler, error) {
+	return NewWithPublicTemplate(store, origin, page)
+}
+
+func NewWithPublicTemplate(store publicStore, origin string, publicPage *template.Template) (http.Handler, error) {
 	if origin != "" {
 		if err := ValidateOrigin(origin); err != nil {
 			return nil, err
 		}
 	}
-	return newHandler(store, origin, false), nil
+	handler := newHandler(store, origin, false)
+	if publicPage == page {
+		return handler, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(templateResponseWriter{ResponseWriter: w, page: publicPage}, r)
+	}), nil
 }
 
 func newHandler(store publicStore, origin string, allowRequestHost bool) http.Handler {
@@ -115,8 +130,16 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 }
 
 func render(w http.ResponseWriter, data pageData) {
+	if !data.Preview {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
 	var html bytes.Buffer
-	if err := page.Execute(&html, data); err != nil {
+	publicPage := page
+	if override, ok := w.(templateResponseWriter); ok {
+		publicPage = override.page
+	}
+	if err := publicPage.Execute(&html, data); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -133,6 +156,7 @@ func render(w http.ResponseWriter, data pageData) {
 }
 
 func serverError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	log.Printf("serve page: %v", err)
 	http.Error(w, "Không thể tải trang.", http.StatusInternalServerError)
 }
