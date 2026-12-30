@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"hnamcms/internal/admin"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
+	"hnamcms/internal/telemetry"
 )
 
 func main() {
@@ -35,8 +37,9 @@ func run(ctx context.Context, args []string) error {
 	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker | export-json | import-json | export-static | db} [options]")
 		root.PrintDefaults()
+		fmt.Fprintln(root.Output(), "Use locales to view or configure site languages.")
 	}
 	if err := root.Parse(args); err != nil {
 		return err
@@ -49,8 +52,46 @@ func run(ctx context.Context, args []string) error {
 		return flag.ErrHelp
 	}
 	command := root.Arg(0)
+	if command == "locales" {
+		return manageLocales(ctx, *dbPath, root.Args()[1:])
+	}
+	if command == "db" {
+		return manageDatabase(ctx, *dbPath, root.Args()[1:])
+	}
+	if command == "import-json" {
+		return importContent(ctx, *dbPath, root.Args()[1:])
+	}
+	if command == "export-static" {
+		options := flag.NewFlagSet(command, flag.ContinueOnError)
+		output := options.String("out", "", "static export directory")
+		origin := options.String("origin", "", "canonical origin for the sitemap")
+		if err := options.Parse(root.Args()[1:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("export-static does not accept positional arguments")
+		}
+		return site.ExportStatic(ctx, *dbPath, *output, *origin)
+	}
 	if command == "user" {
 		return manageUsers(ctx, *dbPath, root.Args()[1:])
+	}
+	if command == "revisions" && root.NArg() > 1 && root.Arg(1) == "prune" {
+		options := flag.NewFlagSet("revisions prune", flag.ContinueOnError)
+		slug := options.String("slug", "", "article slug")
+		keep := options.Int("keep", -1, "number of newest revisions to keep")
+		dryRun := options.Bool("dry-run", false, "list candidates without writing")
+		if err := options.Parse(root.Args()[2:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("revisions prune does not accept positional arguments")
+		}
+		ids, err := content.PruneRevisions(ctx, *dbPath, *slug, *keep, *dryRun)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(ids)
 	}
 	options := flag.NewFlagSet(command, flag.ContinueOnError)
 	var action func(*content.Store) error
@@ -74,7 +115,23 @@ func run(ctx context.Context, args []string) error {
 	case "serve":
 		addr := options.String("addr", "127.0.0.1:8098", "HTTP listen address")
 		origin := options.String("origin", "", "browser origin for administration")
-		action = func(store *content.Store) error { return serve(ctx, *addr, *origin, store) }
+		metrics := options.String("metrics-addr", "", "optional loopback metrics address")
+		templates := options.String("templates-dir", "", "directory containing an optional public page.html")
+		var proxies []netip.Prefix
+		options.Func("trusted-proxy", "CIDR of a trusted reverse proxy for login throttling (repeatable)", func(value string) error {
+			prefix, err := netip.ParsePrefix(value)
+			if err != nil {
+				return err
+			}
+			if prefix.Addr().Is4In6() {
+				return errors.New("use native IPv4 CIDR notation")
+			}
+			proxies = append(proxies, prefix.Masked())
+			return nil
+		})
+		action = func(store *content.Store) error {
+			return serve(ctx, *addr, *origin, *metrics, *templates, store, proxies)
+		}
 	case "draft":
 		slug := options.String("slug", "", "article slug")
 		title := options.String("title", "", "article title")
@@ -129,6 +186,8 @@ func run(ctx context.Context, args []string) error {
 			}
 			return store.SaveDraft(ctx, *slug, *title, body, *version)
 		}
+	case "export-json":
+		// Export opens SQLite read-only after CLI validation.
 	case "revisions":
 		slug := options.String("slug", "", "article slug")
 		action = func(store *content.Store) error {
@@ -146,6 +205,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	if options.NArg() > 0 {
 		return fmt.Errorf("unexpected positional argument %q", options.Arg(0))
+	}
+	if command == "export-json" {
+		value, err := content.ExportJSON(ctx, *dbPath)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, value)
+		return err
 	}
 	openStore := content.Open
 	if command == "worker" {
@@ -174,12 +241,14 @@ func readBody(path string) (string, error) {
 
 func manageUsers(ctx context.Context, path string, args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable} -username USER [-role ROLE]")
+		fmt.Fprintln(os.Stdout, "Usage: cms user {create | disable | sessions | revoke-sessions} -username USER [-role ROLE]")
 		return nil
 	}
 	action := args[0]
-	if action != "create" && action != "disable" {
-		return errors.New("user command must be create or disable")
+	switch action {
+	case "create", "disable", "sessions", "revoke-sessions":
+	default:
+		return errors.New("user command must be create, disable, sessions, or revoke-sessions")
 	}
 	options := flag.NewFlagSet(action, flag.ContinueOnError)
 	username := options.String("username", "", "username")
@@ -198,8 +267,23 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 		return err
 	}
 	defer store.Close()
-	if action == "disable" {
+	switch action {
+	case "disable":
 		return store.DisableUser(ctx, *username)
+	case "sessions":
+		expiries, err := store.SessionExpiries(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"username": *username, "count": len(expiries), "expires_at": expiries,
+		})
+	case "revoke-sessions":
+		count, err := store.RevokeSessions(ctx, *username)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"username": *username, "revoked": count})
 	}
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -216,7 +300,11 @@ func manageUsers(ctx context.Context, path string, args []string) error {
 	return store.CreateUser(ctx, *username, *role, bytes.TrimSuffix(bytes.TrimSuffix(password, []byte("\n")), []byte("\r")))
 }
 
-func serve(ctx context.Context, addr, origin string, store *content.Store) error {
+func serve(ctx context.Context, addr, origin, metrics, templates string, store *content.Store, proxies []netip.Prefix) error {
+	publicPage, err := site.LoadPublicTemplate(templates)
+	if err != nil {
+		return err
+	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
@@ -226,16 +314,24 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	if err != nil {
 		return err
 	}
-	publicHandler, err := site.NewWithOrigin(store, publicOrigin)
+	publicHandler, err := site.NewWithPublicTemplate(store, publicOrigin, publicPage)
 	if err != nil {
 		return err
 	}
-	handler, err := admin.New(store, publicHandler, origin, listener.Addr())
+	handler, err := admin.NewWithTrustedProxies(store, publicHandler, origin, listener.Addr(), proxies)
 	if err != nil {
 		return err
+	}
+	if metrics != "" {
+		closeMetrics, err := telemetry.Listen(metrics)
+		if err != nil {
+			return err
+		}
+		defer closeMetrics()
+		handler = telemetry.Observe(handler)
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           site.WithSearch(store, handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
@@ -250,6 +346,12 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 	case <-ctx.Done():
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		if err := server.Shutdown(ctx); err != nil {
+			return err
+		}
+		if err := store.CheckpointAfterShutdown(ctx); err != nil {
+			log.Printf("SQLite shutdown checkpoint: %v", err)
+		}
+		return nil
 	}
 }
