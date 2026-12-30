@@ -75,6 +75,8 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Method != "GET" && r.Method != "HEAD" && !server.sameOrigin(r) {
+			// Preserve the matched template for access logs without running the handler.
+			_, r.Pattern = mux.Handler(r)
 			failure(w, http.StatusForbidden, "origin_forbidden")
 			return
 		}

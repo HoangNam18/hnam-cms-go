@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -235,7 +236,7 @@ func serve(ctx context.Context, addr, origin string, store *content.Store) error
 		return err
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           accessLogger(handler, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
