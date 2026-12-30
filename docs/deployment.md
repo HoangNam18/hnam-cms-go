@@ -82,6 +82,10 @@ it would be empty and previously published articles would return 404.
 ## Process and service expectations
 
 - The process runs in the foreground and writes logs to standard error.
+- Each handled HTTP request produces a JSON access log with `method`,
+  matched route template (`route`, or `unmatched`), `status`, and
+  `duration_ms`. Raw paths and query strings, headers, cookies, and request
+  bodies are not recorded in these access logs.
 - It opens and migrates the SQLite database before running the selected
   subcommand. If the database cannot be opened or migrated, the process logs
   the error and exits with a non-zero status.
