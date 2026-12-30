@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"hnamcms/adminui"
 	"hnamcms/internal/content"
 	"hnamcms/internal/site"
+	"hnamcms/internal/telemetry"
 )
 
 const cookieName = "hnam_session"
@@ -34,10 +36,16 @@ type server struct {
 	hashSlots chan struct{}
 	mu        sync.Mutex
 	attempts  map[string]attempts
+	proxies   []netip.Prefix
 }
 
 func New(store *content.Store, public http.Handler, origin string, listener net.Addr) (http.Handler, error) {
-	server := &server{store: store, hashSlots: make(chan struct{}, 2), attempts: make(map[string]attempts)}
+	return NewWithTrustedProxies(store, public, origin, listener, nil)
+}
+
+func NewWithTrustedProxies(store *content.Store, public http.Handler, origin string, listener net.Addr, proxies []netip.Prefix) (http.Handler, error) {
+	public = site.ConditionalPages(public)
+	server := &server{store: store, hashSlots: make(chan struct{}, 2), attempts: make(map[string]attempts), proxies: proxies}
 	if origin != "" {
 		parsed, err := url.Parse(origin)
 		if err != nil || parsed.User != nil || parsed.Hostname() == "" ||
@@ -53,22 +61,45 @@ func New(store *content.Store, public http.Handler, origin string, listener net.
 	}
 	mux := http.NewServeMux()
 	adminui.Register(mux)
+	var publicOrigin string
+	if len(server.origins) != 0 {
+		publicOrigin = server.origins[0]
+	}
+	mux.HandleFunc("GET /robots.txt", site.Robots(publicOrigin))
 	mux.HandleFunc("GET /api/v1/articles", server.list)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/preview/{id}", server.preview)
 	mux.HandleFunc("POST /api/v1/auth/login", server.login)
+	var atomOrigin string
+	if len(server.origins) != 0 {
+		atomOrigin = server.origins[0]
+	}
+	mux.HandleFunc("GET /feed.atom", site.Atom(store, atomOrigin))
 	mux.HandleFunc("POST /api/v1/auth/logout", server.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", server.me)
 	mux.HandleFunc("POST /api/v1/articles", server.create)
 	mux.HandleFunc("GET /api/v1/articles/{slug}", server.history)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/revisions", server.history)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/draft", server.edit)
+	mux.HandleFunc("PUT /api/v1/articles/{slug}/featured", server.featured)
+	mux.HandleFunc("POST /api/v1/articles/{slug}/duplicate", server.duplicate)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/schedule", server.schedule)
 	mux.HandleFunc("PUT /api/v1/articles/{slug}/schedule", server.schedule)
 	mux.HandleFunc("DELETE /api/v1/articles/{slug}/schedule/{id}", server.schedule)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/publish", server.publication(server.store.PublishAs))
 	mux.HandleFunc("POST /api/v1/articles/{slug}/unpublish", server.publication(server.store.UnpublishAs))
+	if len(server.origins) != 0 {
+		public = site.WithPublicOrigin(public, server.origins[0])
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if r.URL.Path == "/feed.atom" {
+				mux.ServeHTTP(w, r)
+				return
+			}
 			public.ServeHTTP(w, r)
 			return
 		}
@@ -170,10 +201,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
+	host := loginAddress(r, s.proxies)
 	until, ok := s.reserveAttempt(host, time.Now())
 	if !ok {
 		w.Header().Set("Retry-After", "60")
@@ -237,6 +265,36 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusCreated, map[string]string{"slug": input.Slug})
 }
 
+func (s *server) duplicate(w http.ResponseWriter, r *http.Request) {
+	user, err := s.store.SessionUser(r.Context(), token(r))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	var input struct {
+		Slug     string `json:"slug"`
+		Revision int64  `json:"revision"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Revision < 1 {
+		failure(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	revision, err := s.store.Preview(r.Context(), r.PathValue("slug"), input.Revision)
+	if err == nil {
+		err = s.store.Create(r.Context(), input.Slug, content.Draft{
+			Title: revision.Title, Body: revision.Body, Blocks: revision.Blocks,
+		}, &user.ID)
+	}
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	respond(w, http.StatusCreated, map[string]string{"slug": input.Slug})
+}
+
 func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
 		return
@@ -247,6 +305,24 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, history)
+}
+
+func (s *server) featured(w http.ResponseWriter, r *http.Request) {
+	input := struct {
+		Featured *bool `json:"featured"`
+	}{}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Featured == nil {
+		failure(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	if err := s.store.SetFeatured(r.Context(), r.PathValue("slug"), token(r), *input.Featured); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) edit(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +410,7 @@ func failure(w http.ResponseWriter, status int, code string) {
 }
 
 func storeError(w http.ResponseWriter, err error) {
+	telemetry.SQLiteError(err)
 	switch {
 	case errors.Is(err, content.ErrUnauthorized):
 		failure(w, http.StatusUnauthorized, "authentication_required")
