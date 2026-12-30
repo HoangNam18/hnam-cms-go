@@ -10,6 +10,7 @@ The database flag belongs before the subcommand:
 - `serve -addr host:port` (default `127.0.0.1:8098`): HTTP bind address.
 - `draft -slug value -title value -file path`: create a draft from a UTF-8 file.
 - `publish -slug value`: publish an existing draft.
+- `redirect -from old -to new`: redirect an old article path to another article.
 
 The process runs in the foreground, logs to standard error and shuts down
 gracefully on SIGINT or SIGTERM. For browser administration through a reverse
@@ -52,6 +53,12 @@ Editors can write and preview saved revisions. Publishers and Administrators can
 The local `revisions -slug hello` command returns the current `lock_version`, the draft and published revision IDs, and the saved revisions. Pass that lock version to `edit -slug hello -title 'Updated title' -file article.txt -version VERSION`. Saving creates a new draft revision. Use `revisions` again to review it and then `publish -slug hello -revision ID -version VERSION` to publish that exact draft.
 
 The CLI also accepts `publish -slug hello` to publish the current draft. Use the explicit ID and version when a review must apply to a specific revision. Repeating the same successful publication keeps its original timestamp and event record.
+
+## Redirect an old article address
+
+An article keeps the slug it was created with. To move readers to another article, run `redirect -from old-slug -to new-slug`. The target article must exist. A request for `/articles/old-slug` then returns 301 to the first published article on the redirect chain. The response uses `Cache-Control: no-store`, so a changed mapping takes effect immediately. A published article at `old-slug` is still served, and its mapping applies only while it is not public. A path with no mapping, or whose chain reaches no published article, returns 404. A mapping that would lead back to its own slug is rejected. Run `redirect -from old-slug -delete` to remove a mapping.
+
+Redirects are stored in the `article_redirects` table. It is created when missing and does not change the SQLite schema version.
 
 ## Upgrade an existing SQLite database
 

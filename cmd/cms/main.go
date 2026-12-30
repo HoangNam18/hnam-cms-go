@@ -35,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 	driver := root.String("db-driver", "sqlite", "Storage adapter for the database path")
 	dbPath := root.String("db", "cms.db", "SQLite database path")
 	root.Usage = func() {
-		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | user | worker} [options]")
+		fmt.Fprintln(root.Output(), "Usage: cms [-db path] {serve | draft | edit | revisions | publish | redirect | user | worker} [options]")
 		root.PrintDefaults()
 	}
 	if err := root.Parse(args); err != nil {
@@ -137,6 +137,27 @@ func run(ctx context.Context, args []string) error {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(history)
+		}
+	case "redirect":
+		from := options.String("from", "", "previous article slug")
+		to := options.String("to", "", "slug of the article that replaces it")
+		remove := options.Bool("delete", false, "remove the redirect from -from")
+		action = func(store *content.Store) error {
+			if *remove {
+				if *to != "" {
+					return errors.New("-delete does not take -to")
+				}
+				if err := store.DeleteRedirect(ctx, *from); err != nil {
+					return err
+				}
+				fmt.Printf("Removed redirect from /articles/%s\n", *from)
+				return nil
+			}
+			if err := store.SetRedirect(ctx, *from, *to); err != nil {
+				return err
+			}
+			fmt.Printf("Redirected /articles/%s to /articles/%s\n", *from, *to)
+			return nil
 		}
 	default:
 		return fmt.Errorf("unknown command %q", command)
