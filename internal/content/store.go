@@ -45,6 +45,7 @@ type ArticleSummary struct {
 	Slug        string
 	Title       string
 	PublishedAt time.Time
+	Excerpt     string
 }
 
 type Article struct {

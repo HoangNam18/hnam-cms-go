@@ -25,10 +25,13 @@ var page = template.Must(template.New("page.html").Funcs(template.FuncMap{
 }).ParseFS(pages, "page.html"))
 
 type pageData struct {
-	Preview  bool
-	Title    string
-	Articles []content.ArticleSummary
-	Article  *content.Article
+	pagination
+
+	Preview      bool
+	Title        string
+	Articles     []content.ArticleSummary
+	Article      *content.Article
+	CanonicalURL string
 }
 
 type publicStore interface {
@@ -63,12 +66,33 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 		_, _ = w.Write([]byte("ready\n"))
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		articles, err := store.ListPublished(r.Context())
+		number, ok := parsePublicPage(r.URL.Query().Get("page"))
+		if !ok {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Invalid page number.", http.StatusBadRequest)
+			return
+		}
+		articles, err := store.ListPublishedIndex(r.Context(), publicPageSize+1, (number-1)*publicPageSize)
 		if err != nil {
 			serverError(w, err)
 			return
 		}
-		render(w, pageData{Title: "Bài viết", Articles: articles})
+		data := pageData{Title: "Bài viết", Articles: articles}
+		if number > 1 {
+			if len(articles) == 0 {
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, r)
+				return
+			}
+			data.PreviousPage = number - 1
+		}
+		if len(articles) > publicPageSize {
+			data.Articles = articles[:publicPageSize]
+			if number < maxPublicPage {
+				data.NextPage = number + 1
+			}
+		}
+		render(w, data)
 	})
 	mux.HandleFunc("GET /articles/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -84,7 +108,7 @@ func newHandler(store publicStore, origin string, allowRequestHost bool) http.Ha
 			serverError(w, err)
 			return
 		}
-		render(w, pageData{Title: article.Title, Article: &article})
+		render(w, pageData{Title: article.Title, Article: &article, CanonicalURL: publicArticleURL(r, article.Slug)})
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		canonicalOrigin, ok := resolveSitemapOrigin(origin, allowRequestHost, r)
