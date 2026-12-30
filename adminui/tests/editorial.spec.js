@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 
 test.setTimeout(360000)
 test.use({ actionTimeout: 30000 })
@@ -38,6 +38,8 @@ async function start(info, roles) {
   })
   return {
     url,
+    db,
+    server,
     stop: async () => {
       if (server.exitCode === null && server.signalCode === null) {
         const exit = once(server, 'exit')
@@ -86,6 +88,536 @@ async function publish(page, heading) {
 async function shot(page, info, name) {
   await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true })
 }
+
+test('unsaved edits are guarded until the draft is written', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['editor'])
+  try {
+    await login(page, url, 'editor')
+    await compose(page, 'First article', 'First draft.')
+    await save(page)
+    await button(page, 'Bài viết').click()
+    await compose(page, 'Second article', 'Second draft.')
+    await save(page)
+
+    await body(page).fill('Pending changes.')
+    const discardDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const leave = button(page, 'Bài viết').click()
+    const discard = await discardDialog
+    await discard.dismiss()
+    await leave
+    expect(discard.type()).toBe('confirm')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    const unloadDialog = page.waitForEvent('dialog', { timeout: 6000 })
+    const reload = page.evaluate(() => setTimeout(() => location.reload(), 0))
+    const unload = await unloadDialog
+    await unload.dismiss()
+    await reload
+    expect(unload.type()).toBe('beforeunload')
+    await check(body(page)).toHaveText('Pending changes.')
+
+    // Simulate the editor losing its follow-up read after the server commits the edit.
+    await page.route(url + '/api/v1/articles/second-article', (route) =>
+      route.fulfill({ status: 503, body: 'Temporarily unavailable' }), { times: 1 })
+    await button(page, 'Lưu nháp').click()
+    await check(page.getByRole('alert')).toBeVisible()
+    await check(page.getByText('Chưa lưu', { exact: true })).toHaveCount(0)
+    await check(button(page, 'Lưu nháp')).toBeDisabled()
+    await button(page, 'Tải bản mới').click()
+    await check(body(page)).toHaveText('Pending changes.')
+    await check(page.getByRole('alert')).toHaveCount(0)
+
+    const unexpected = []
+    page.on('dialog', async (dialog) => {
+      unexpected.push(dialog.type())
+      await dialog.accept()
+    })
+    await button(page, 'Bài viết').click()
+    await page.locator('.story').filter({ hasText: 'First article' }).click()
+    await check(body(page)).toHaveText('First draft.')
+    await page.reload()
+    await page.locator('.story').filter({ hasText: 'Second article' }).click()
+    await check(body(page)).toHaveText('Pending changes.')
+    expect(unexpected).toEqual([])
+  } finally {
+    await stop()
+  }
+})
+
+test('blockquote survives editing, preview and publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Quoted article', 'An attributed quote.')
+    await button(page, 'Trích dẫn').click()
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+    await save(page)
+    await open(page, 'Quoted article')
+    await check(body(page).locator('blockquote')).toHaveText('An attributed quote.')
+
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article blockquote')).toHaveText('An attributed quote.')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/quoted-article')
+    await check(page.locator('article blockquote')).toHaveText('An attributed quote.')
+
+    const api = url + '/api/v1/articles'
+    for (const [text, extra] of [['Invalid fields', { html: '<p>unexpected</p>' }], ['x'.repeat(2 ** 20 + 1), {}]]) {
+      const response = await page.request.post(api, {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-quote', title: 'Invalid quote', body: text,
+          blocks: [{ kind: 'blockquote', runs: [{ text }], ...extra }],
+        },
+      })
+      expect(response.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('numbered and bulleted lists remain separate after publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'List article', 'First item')
+    const editor = body(page)
+    await editor.press('End')
+    await button(page, 'Danh sách đánh số').click()
+    await editor.press('Enter')
+    await page.keyboard.insertText('Second item')
+    await editor.press('Enter')
+    await editor.press('Enter')
+    await page.keyboard.insertText('Bullet item')
+    await button(page, 'Danh sách').click()
+    await check(editor.locator('ol > li')).toHaveText(['First item', 'Second item'])
+    await check(editor.locator('ul > li')).toHaveText(['Bullet item'])
+    await save(page)
+
+    await open(page, 'List article')
+    await check(editor.locator('ol > li')).toHaveText(['First item', 'Second item'])
+    await check(editor.locator('ul > li')).toHaveText(['Bullet item'])
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article ol > li')).toHaveText(['First item', 'Second item'])
+    await check(preview(page).locator('article ol + ul > li')).toHaveText(['Bullet item'])
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/list-article')
+    await check(page.locator('article > ol')).toHaveCount(1)
+    await check(page.locator('article ol > li')).toHaveText(['First item', 'Second item'])
+    await check(page.locator('article ol + ul > li')).toHaveText(['Bullet item'])
+  } finally {
+    await stop()
+  }
+})
+
+test('divider round-trips without a text payload', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Divider article', 'Above the divider')
+    await body(page).press('End')
+    await button(page, 'Đường phân cách').click()
+    await page.keyboard.insertText('Below the divider')
+    await check(body(page).locator('p + hr + p')).toHaveText('Below the divider')
+    await save(page)
+
+    const api = url + '/api/v1/articles'
+    const saved = await (await page.request.get(api + '/divider-article')).json()
+    const draft = saved.revisions.find((revision) => revision.id === saved.draft_revision_id)
+    expect(draft.blocks.find((block) => block.kind === 'divider')).toEqual({ kind: 'divider', runs: [] })
+    await open(page, 'Divider article')
+    await check(body(page).locator('p + hr + p')).toHaveText('Below the divider')
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('article hr + p')).toHaveText('Below the divider')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/divider-article')
+    await check(page.locator('article hr + p')).toHaveText('Below the divider')
+
+    for (const invalid of [{ runs: [{ text: 'Unexpected' }] }, { runs: [], extra: 'unexpected' }, {}]) {
+      const response = await page.request.post(api, {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-divider', title: 'Invalid divider', body: 'Body\n' + (invalid.runs?.[0]?.text ?? ''),
+          blocks: [{ kind: 'paragraph', runs: [{ text: 'Body' }] }, { kind: 'divider', ...invalid }],
+        },
+      })
+      expect(response.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('inline marks and links survive draft save and publication', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Inline marks', '<literal>')
+    await body(page).press('ControlOrMeta+a')
+    await button(page, 'In đậm').click()
+    await button(page, 'In nghiêng').click()
+    await button(page, 'Mã nội dòng').click()
+    await button(page, 'Liên kết').click()
+    await page.getByLabel('Địa chỉ liên kết').fill('https://example.org/reference')
+    await button(page, 'Áp dụng').click()
+    await save(page)
+    await open(page, 'Inline marks')
+    await check(body(page).locator('code')).toHaveText('<literal>')
+    await button(page, 'Xuất bản').click()
+    const selector = 'article a[href="https://example.org/reference"] strong em code'
+    await check(preview(page).locator(selector)).toHaveText('<literal>')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/inline-marks')
+    await check(page.locator(selector)).toHaveText('<literal>')
+  } finally {
+    await stop()
+  }
+})
+
+test('fenced code preserves literal text and a validated language', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Code example', '')
+    await button(page, 'Khối mã').click()
+    await page.keyboard.insertText('<span>{{ literal }}</span>')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('  second line')
+    await page.getByLabel('Ngôn ngữ mã').fill('ts')
+    await save(page)
+    await open(page, 'Code example')
+    await check(body(page).locator('pre code')).toHaveText('<span>{{ literal }}</span> second line')
+    await button(page, 'Xuất bản').click()
+    const code = 'article pre code.language-ts'
+    expect(await preview(page).locator(code).textContent()).toBe('<span>{{ literal }}</span>\n  second line')
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/code-example')
+    expect(await page.locator(code).textContent()).toBe('<span>{{ literal }}</span>\n  second line')
+    await check(page.locator(code + ' span')).toHaveCount(0)
+
+    for (const [text, language] of [['Example', 'not a tag'], ['x'.repeat(65537), 'text']]) {
+      const reply = await page.request.post(url + '/api/v1/articles', {
+        headers: { Origin: url },
+        data: {
+          slug: 'invalid-code', title: 'Invalid code', body: text,
+          blocks: [{ kind: 'code', language, runs: [{ text }] }],
+        },
+      })
+      expect(reply.status()).toBe(400)
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('heading levels, unique anchors and a public outline round-trip', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Article outline', 'Section')
+    await button(page, 'Tiêu đề phụ').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section')
+    await button(page, 'Tiêu đề cấp 3').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section-2')
+    await button(page, 'Tiêu đề phụ').click()
+    await body(page).press('End')
+    await body(page).press('Enter')
+    await page.keyboard.insertText('Section')
+    await button(page, 'Tiêu đề phụ').click()
+    await save(page)
+    await open(page, 'Article outline')
+    await check(body(page).locator('h3')).toHaveText('Section')
+    await button(page, 'Xuất bản').click()
+    await check(preview(page).locator('h3#section-2')).toHaveText('Section')
+    await check(preview(page).getByRole('navigation', { name: 'Mục lục' })).toHaveCount(0)
+    await button(page, 'Xác nhận xuất bản').click()
+    await check(page.getByRole('status')).toHaveText('Đã xuất bản')
+    await page.goto(url + '/articles/article-outline')
+    const headings = page.locator('article h2, article h3')
+    expect(await headings.evaluateAll((nodes) => nodes.map((node) => node.id))).toEqual([
+      'section', 'section-2', 'section-2-2', 'section-3',
+    ])
+    const links = page.getByRole('navigation', { name: 'Mục lục' }).getByRole('link')
+    expect(await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href'))))
+      .toEqual(['#section', '#section-2', '#section-2-2', '#section-3'])
+    const result = await page.request.post(url + '/api/v1/articles', {
+      headers: { Origin: url },
+      data: { slug: 'bad-heading', title: 'Invalid heading', body: 'Heading',
+        blocks: [{ kind: 'heading', level: 4, runs: [{ text: 'Heading' }] }] },
+    })
+    expect(result.status()).toBe(400)
+  } finally {
+    await stop()
+  }
+})
+
+test('editorial dialogs and conflicts leave keyboard focus usable', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await button(page, 'Viết bài').press('Enter')
+    await check(title(page)).toBeFocused()
+    await title(page).fill('Keyboard focus')
+    await body(page).fill('Draft text')
+    await save(page)
+
+    const opened = button(page, 'Xem trước')
+    await opened.press('Enter')
+    await check(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await check(opened).toBeFocused()
+
+    await button(page, 'EN').click()
+    await check(button(page, 'Italic')).toBeVisible()
+    await check(button(page, 'Code block')).toBeVisible()
+    await button(page, 'VI').click()
+    await body(page).fill('A competing change')
+    await page.route(url + '/api/v1/articles/keyboard-focus/draft', (route) =>
+      route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"conflict"}' }),
+    { times: 1 })
+    await button(page, 'Lưu nháp').press('Enter')
+    await check(page.getByRole('alert')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await check(button(page, 'Tải bản mới')).toBeFocused()
+    await check(body(page)).toHaveText('A competing change')
+  } finally {
+    await stop()
+  }
+})
+
+test('public HTML has its own content and referrer policies', async ({ page }, info) => {
+  const { url, stop } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Policy example', 'Formatted article.')
+    await save(page)
+    const history = await (await page.request.get(url + '/api/v1/articles/policy-example')).json()
+    const draft = await page.request.get(
+      url + '/api/v1/articles/policy-example/preview/' + history.draft_revision_id)
+    expect(draft.headers()['content-security-policy']).toMatch(/(?:^|; )sandbox(?:;|$)/)
+    expect(draft.headers()['x-robots-tag']).toBe('noindex')
+    await publish(page, 'Policy example')
+    for (const path of ['/', '/articles/policy-example']) {
+      const response = await page.goto(url + path)
+      const policy = response.headers()['content-security-policy'].split('; ')
+      for (const expected of ["script-src 'none'", "object-src 'none'", "base-uri 'self'",
+        "style-src 'unsafe-inline'"]) expect(policy).toContain(expected)
+      expect(response.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin')
+      expect(await page.locator('body').evaluate((body) => getComputedStyle(body).marginTop))
+        .not.toBe('8px')
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('account provisioning counts Unicode and rejects blank or oversized passwords', ({}, info) => {
+  const bin = resolve(process.env.CMS_BIN)
+  mkdirSync(info.outputDir, { recursive: true })
+  const db = info.outputPath('passwords.db')
+  const values = [
+    ['aaaaaaaaaaa', false],
+    ['aaaaaaaaaaaa', true],
+    ['đ'.repeat(11), false],
+    ['đ'.repeat(12), true],
+    ['\u2003'.repeat(12), false],
+    ['a'.repeat(1024), true],
+    ['a'.repeat(1025), false],
+  ]
+  for (const [index, [value, accepted]] of values.entries()) {
+    const result = spawnSync(bin, [
+      '-db', db, 'user', 'create', '-username', `candidate-${index}`, '-role', 'editor',
+    ], { input: value + '\n', encoding: 'utf8', timeout: 30000 })
+    expect(result.error).toBeUndefined()
+    if (accepted) {
+      expect(result.status).toBe(0)
+    } else {
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('password must contain at least 12 Unicode characters')
+      expect(result.stderr).not.toContain(value)
+    }
+  }
+})
+
+test('SIGTERM drains an editorial write before checkpointing SQLite', async ({ page }, info) => {
+  test.skip(process.platform === 'win32', 'Requires POSIX SIGTERM.')
+  const { url, stop, db, server } = await start(info, ['publisher'])
+  const { DatabaseSync } = await import('node:sqlite')
+  const sqlite = new DatabaseSync(db)
+  try {
+    expect(sqlite.prepare('PRAGMA journal_mode = WAL').get().journal_mode).toBe('wal')
+    await login(page, url, 'publisher')
+    const cookies = await page.context().cookies()
+    const payload = JSON.stringify({
+      slug: 'before-stop', title: 'Before stop', body: 'In-flight draft.',
+    })
+    const headers = {
+      Origin: url,
+      Cookie: cookies.map(({ name, value }) => `${name}=${value}`).join('; '),
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(payload),
+    }
+    const { request } = await import('node:http')
+    const response = new Promise((resolve, reject) => {
+      const req = request(url + '/api/v1/articles', { method: 'POST', headers }, resolve)
+      req.on('error', reject)
+      req.flushHeaders()
+      // Leave the request body pending while the process starts draining.
+      setTimeout(() => {
+        server.kill('SIGTERM')
+        setTimeout(() => req.end(payload), 100)
+      }, 250)
+    })
+    const reply = await response
+    expect(reply.statusCode).toBe(201)
+    reply.resume()
+    await stop()
+    expect(statSync(db + '-wal', { throwIfNoEntry: false })?.size ?? 0).toBe(0)
+    expect(sqlite.prepare('PRAGMA integrity_check').get().integrity_check).toBe('ok')
+    expect(sqlite.prepare('SELECT slug FROM articles').get().slug).toBe('before-stop')
+  } finally {
+    sqlite.close()
+    await stop()
+  }
+})
+
+test('a competing SQLite writer leaves WAL recoverable at shutdown', async ({}, info) => {
+  test.skip(process.platform === 'win32', 'Requires POSIX SIGTERM.')
+  const { url, stop, db, server } = await start(info, ['publisher'])
+  const { DatabaseSync } = await import('node:sqlite')
+  const sqlite = new DatabaseSync(db)
+  let logs = ''
+  server.stderr.on('data', (chunk) => { logs += chunk })
+  try {
+    expect(sqlite.prepare('PRAGMA journal_mode = WAL').get().journal_mode).toBe('wal')
+    sqlite.exec('CREATE TABLE checkpoint_fixture (id INTEGER)')
+    sqlite.exec('INSERT INTO checkpoint_fixture VALUES (1)')
+    sqlite.exec('BEGIN IMMEDIATE')
+    // Wait until HTTP is serving and the shutdown signal handler is installed.
+    expect((await fetch(url, { headers: { Connection: 'close' } })).ok).toBe(true)
+    const closed = once(server, 'close')
+    const time = Date.now()
+    await stop()
+    const [code, signal] = await closed
+    expect([code, signal]).toEqual([0, null])
+    expect(Date.now() - time).toBeLessThan(5000)
+    expect(logs).toContain('SQLite shutdown checkpoint')
+    expect(sqlite.prepare('SELECT id FROM checkpoint_fixture').get().id).toBe(1)
+  } finally {
+    sqlite.close()
+    await stop()
+  }
+})
+
+test('an editor duplicates a selected revision into an unpublished version-one article', async ({ page, browser }, info) => {
+  const { url, stop } = await start(info, ['editor', 'publisher'])
+  const guest = await browser.newContext()
+  try {
+    await login(page, url, 'editor')
+    await compose(page, 'Original article', 'First version')
+    await button(page, 'Tiêu đề phụ').click()
+    await save(page)
+    const api = url + '/api/v1/articles'
+    const source = api + '/original-article'
+    const first = await (await page.request.get(source)).json()
+    await title(page).fill('New title')
+    await body(page).fill('New body')
+    await save(page)
+    const unchanged = await (await page.request.get(source)).json()
+    const original = first.revisions[0]
+    const copy = { slug: 'original-copy', revision: original.id }
+    const options = { headers: { Origin: url }, data: copy }
+    expect((await guest.request.post(source + '/duplicate', options)).status()).toBe(401)
+    expect((await page.request.post(api + '/missing/duplicate', options)).status()).toBe(404)
+    await page.locator('.versions button').last().click()
+    await check(preview(page).locator('h1')).toHaveText('Original article')
+    await page.getByLabel('Đường dẫn bản sao').fill('original-article')
+    await button(page, 'Nhân bản thành nháp').click()
+    await check(page.getByRole('alert')).toContainText('Đường dẫn đã được dùng')
+    await page.getByLabel('Đường dẫn bản sao').fill(copy.slug)
+    await button(page, 'Nhân bản thành nháp').click()
+    await check(page.getByRole('status')).toHaveText('Đã tạo bản nháp mới')
+    await check(body(page).locator('h2')).toHaveText('First version')
+    const duplicated = await (await page.request.get(api + '/' + copy.slug)).json()
+    expect(duplicated.lock_version).toBe(1)
+    expect(duplicated.published_revision_id).toBeNull()
+    expect(duplicated.revisions).toHaveLength(1)
+    expect(duplicated.revisions[0]).toMatchObject({
+      title: original.title, body: original.body, blocks: original.blocks, author: 'editor',
+    })
+    expect((await guest.request.get(url + '/articles/' + copy.slug)).status()).toBe(404)
+    expect(await (await page.request.get(source)).json()).toEqual(unchanged)
+  } finally {
+    await guest.close()
+    await stop()
+  }
+})
+
+test('operator can list and revoke all sessions without disclosing tokens', async ({ browser }, info) => {
+  const { url, stop, db } = await start(info, ['editor', 'publisher'])
+  const contexts = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()])
+  try {
+    const [first, second, other] = await Promise.all(contexts.map(context => context.newPage()))
+    await login(first, url, 'editor')
+    await login(second, url, 'editor')
+    await login(other, url, 'publisher')
+    const command = (action, username = 'editor') => JSON.parse(execFileSync(resolve(process.env.CMS_BIN),
+      ['-db', db, 'user', action, '-username', username], { encoding: 'utf8', timeout: 30000 }))
+    const sessions = command('sessions')
+    expect(sessions).toEqual({ username: 'editor', count: 2, expires_at: [expect.any(Number), expect.any(Number)] })
+    expect(sessions.expires_at.every(expiry => expiry > Date.now() / 1000)).toBe(true)
+    expect(command('revoke-sessions')).toEqual({ username: 'editor', revoked: 2 })
+    expect(command('sessions')).toEqual({ username: 'editor', count: 0, expires_at: [] })
+    for (const page of [first, second]) {
+      expect((await page.request.get(url + '/api/v1/auth/me')).status()).toBe(401)
+    }
+    expect((await other.request.get(url + '/api/v1/auth/me')).status()).toBe(200)
+  } finally {
+    await Promise.all(contexts.map(context => context.close()))
+    await stop()
+  }
+})
+
+test('revision pruning previews candidates and preserves audited and current revisions', async ({ page }, info) => {
+  const { url, stop, db } = await start(info, ['publisher'])
+  try {
+    await login(page, url, 'publisher')
+    await compose(page, 'Prune history', 'Text one')
+    await save(page)
+    await publish(page, 'Prune history')
+    const api = url + '/api/v1/articles/prune-history'
+    const first = await (await page.request.get(api)).json()
+    await body(page).fill('Old unpublished text')
+    await save(page)
+    const older = await (await page.request.get(api)).json()
+    await body(page).fill('Current unpublished text')
+    await save(page)
+    const before = await (await page.request.get(api)).json()
+    const options = ['-db', db, 'revisions', 'prune', '-slug', 'prune-history', '-keep', '1']
+    const prune = (...flags) => JSON.parse(execFileSync(resolve(process.env.CMS_BIN), [...options, ...flags],
+      { encoding: 'utf8', timeout: 30000 }))
+    expect(prune('--dry-run')).toEqual([older.draft_revision_id])
+    expect(await (await page.request.get(api)).json()).toEqual(before)
+    expect(prune()).toEqual([older.draft_revision_id])
+    const history = await (await page.request.get(api)).json()
+    expect(history.revisions.map(revision => revision.id)).toEqual([before.draft_revision_id, first.draft_revision_id])
+    expect(history.lock_version).toBe(before.lock_version)
+    expect(await (await page.request.get(url + '/articles/prune-history')).text()).toContain('Text one')
+    expect(prune('--dry-run')).toEqual([])
+  } finally {
+    await stop()
+  }
+})
 
 test('publisher schedules a reviewed revision and cancels it from the article', async ({ page }, info) => {
   const { url, stop } = await start(info, ['publisher'])
