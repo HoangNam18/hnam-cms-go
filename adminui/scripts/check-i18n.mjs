@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import ts from 'typescript'
+import { parse } from '@babel/parser'
 
 function* sourceFiles(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -11,12 +11,9 @@ function* sourceFiles(directory) {
 }
 
 function hasText(node) {
-  if (ts.isStringLiteralLike(node)) return Boolean(node.text.trim())
-  if (ts.isTemplateExpression(node)) {
-    return Boolean(node.head.text.trim() || node.templateSpans.some(span => span.literal.text.trim()))
-  }
-  if (ts.isConditionalExpression(node)) return hasText(node.whenTrue) && hasText(node.whenFalse)
-  if (ts.isParenthesizedExpression(node)) return hasText(node.expression)
+  if (node.type === 'StringLiteral') return Boolean(node.value.trim())
+  if (node.type === 'TemplateLiteral') return node.quasis.some(part => part.value.cooked?.trim())
+  if (node.type === 'ConditionalExpression') return hasText(node.consequent) && hasText(node.alternate)
   return false
 }
 
@@ -24,10 +21,14 @@ const languages = ['Vietnamese', 'English']
 let checked = 0
 let failed = false
 for (const path of sourceFiles('src')) {
-  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
+  const source = parse(readFileSync(path, 'utf8'), {
+    sourceType: 'module',
+    sourceFilename: path,
+    plugins: path.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'],
+  })
   function visit(node) {
     // The admin uses t(vi, en) at the call site, with no dictionary lookup.
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 't') {
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 't') {
       checked++
       const errors = languages.flatMap((language, index) => {
         const value = node.arguments[index]
@@ -36,12 +37,16 @@ for (const path of sourceFiles('src')) {
       })
       if (node.arguments.length > languages.length) errors.push('extra translation arguments')
       if (errors.length) {
-        const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source))
-        console.error(`${path}:${line + 1}:${character + 1}: ${errors.join(', ')}`)
+        const { line, column } = node.loc.start
+        console.error(`${path}:${line}:${column + 1}: ${errors.join(', ')}`)
         failed = true
       }
     }
-    ts.forEachChild(node, visit)
+    for (const child of Object.values(node)) {
+      if (Array.isArray(child)) {
+        for (const item of child) if (item?.type) visit(item)
+      } else if (child?.type) visit(child)
+    }
   }
   visit(source)
 }
